@@ -1,6 +1,7 @@
 import type { Response, NextFunction } from "express";
 import type { AuthRequest } from "../middlewares/auth.middleware";
 import { prisma } from "../lib/prisma";
+import { mutateAdminUser } from "../lib/admin-users";
 import { HttpError } from "../middlewares/error.middleware";
 
 /**
@@ -56,30 +57,14 @@ export async function updateUserRole(req: AuthRequest, res: Response, next: Next
   try {
     const rawId = req.params.id;
     const id = Array.isArray(rawId) ? rawId[0] : rawId;
-    const { role } = req.body;
+    const role: unknown = req.body?.role;
 
     if (!id) return next(new HttpError(400, "A user ID is required."));
-    if (!["USER", "ADMIN"].includes(role)) {
+    if (role !== "USER" && role !== "ADMIN") {
       return next(new HttpError(400, "Invalid role. Must be USER or ADMIN."));
     }
-    if (req.user?.id === id && role !== "ADMIN") {
-      return next(new HttpError(400, "Cannot demote your own account."));
-    }
-
-    const target = await prisma.user.findUnique({ where: { id }, select: { role: true } });
-    if (!target) return next(new HttpError(404, "User not found."));
-    if (target.role === "ADMIN" && role !== "ADMIN") {
-      const adminCount = await prisma.user.count({ where: { role: "ADMIN" } });
-      if (adminCount <= 1) return next(new HttpError(409, "Cannot demote the last administrator."));
-    }
-
-    const user = await prisma.user.update({
-      where: { id },
-      data: { role },
-      select: { id: true, email: true, role: true },
-    });
-
-    res.json({ user });
+    const result = await mutateAdminUser(req.user!.id, id, role);
+    res.status(result.status).json(result.body);
   } catch (error) {
     next(error);
   }
@@ -95,21 +80,8 @@ export async function deleteUser(req: AuthRequest, res: Response, next: NextFunc
     const id = Array.isArray(rawId) ? rawId[0] : rawId;
     if (!id) return next(new HttpError(400, "A user ID is required."));
 
-    // Prevent self-deletion
-    if (req.user?.id === id) {
-      return next(new HttpError(400, "Cannot delete your own account via admin endpoint."));
-    }
-
-    const target = await prisma.user.findUnique({ where: { id }, select: { role: true } });
-    if (!target) return next(new HttpError(404, "User not found."));
-    if (target.role === "ADMIN") {
-      const adminCount = await prisma.user.count({ where: { role: "ADMIN" } });
-      if (adminCount <= 1) return next(new HttpError(409, "Cannot delete the last administrator."));
-    }
-
-    await prisma.user.delete({ where: { id } });
-
-    res.json({ message: "User deleted successfully" });
+    const result = await mutateAdminUser(req.user!.id, id, null);
+    res.status(result.status).json(result.body);
   } catch (error) {
     next(error);
   }

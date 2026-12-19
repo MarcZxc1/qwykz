@@ -46,7 +46,7 @@ export function generateLearnGuide(
   const healthPort = options.framework === "rust" || options.framework === "go" ? "8080" : "3000";
   const adminCommand = options.framework === "monorepo"
     ? options.backendFramework === "python"
-      ? "cd backend && python scripts/promote_admin.py <email>"
+      ? "cd backend && python -m scripts.promote_admin <email>"
       : options.backendFramework === "go"
         ? "cd backend && go run ./cmd/promote-admin <email>"
         : options.backendFramework === "rust"
@@ -55,7 +55,7 @@ export function generateLearnGuide(
             ? "cd backend && php artisan qwykz:promote-admin <email>"
             : "cd backend && bun run admin:promote <email>"
     : options.framework === "python"
-      ? "python scripts/promote_admin.py <email>"
+      ? "python -m scripts.promote_admin <email>"
       : options.framework === "go"
         ? "go run ./cmd/promote-admin <email>"
         : options.framework === "rust"
@@ -65,6 +65,12 @@ export function generateLearnGuide(
             : options.framework === "react" || options.framework === "vue"
               ? "Configure VITE_API_URL to an API that implements the qwykz admin endpoints."
               : "bun run admin:promote <email>";
+
+  const adminBackend = options.framework === "monorepo" ? options.backendFramework : options.framework;
+  const managedAdmin = options.authTarget === "clerk" || options.authTarget === "supabase";
+  const adminEnrollment = managedAdmin && (adminBackend === "express" || adminBackend === "hono" || adminBackend === "elysia")
+    ? `First enroll the existing provider account from a trusted terminal using the user ID and email from the provider dashboard. The database stores its application role.\n\n\`\`\`bash\n${options.framework === "monorepo" ? "cd backend && " : ""}bun run admin:enroll <provider-user-id> <email>\n\`\`\`\n\n`
+    : "";
 
   const keyFilesRows = profile.keyFiles
     .map((kf) => `| \`${kf.path}\` | ${kf.role} |`)
@@ -165,7 +171,7 @@ ${frameworkMethodsList}
 
 ${profile.ormMethods && profile.ormMethods.length > 0 ? `### Database & ORM Methods\n\n${ormMethodsList}\n` : ""}
 ${profile.authMethods && profile.authMethods.length > 0 ? `### Authentication & Security Methods\n\n${authMethodsList}\n` : ""}
-${options.adminModule ? `## Admin Module\n\nThe optional Admin module exposes role-protected user management endpoints. Promote an existing account from a trusted terminal before opening the dashboard:\n\n\`\`\`bash\n${adminCommand}\n\`\`\`\n\nNever grant administrator access from an unauthenticated registration request. The generated backend re-checks the current database role for every admin request.\n` : ""}
+${options.adminModule ? `## Admin Module\n\nThe optional Admin module exposes role-protected user management endpoints.\n\n${adminEnrollment}Promote an existing account from a trusted terminal before opening the dashboard:\n\n\`\`\`bash\n${adminCommand}\n\`\`\`\n\nNever grant administrator access from an unauthenticated registration request. The generated backend re-checks the current database role for every admin request.\n` : ""}
 
 ---
 

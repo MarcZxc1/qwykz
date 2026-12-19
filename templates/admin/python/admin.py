@@ -1,13 +1,15 @@
+from collections.abc import AsyncIterator
 from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import func
+from sqlalchemy import func, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
 
-from app.api.deps import get_current_user, get_db, require_role
+from app.api.deps import get_current_user, get_db, oauth2_scheme, require_role
+from app.core.db import engine
 from app.models.user import RoleEnum, User, UserRead
 
 router = APIRouter()
@@ -16,6 +18,40 @@ router = APIRouter()
 class RoleUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     role: RoleEnum
+
+
+async def get_admin_write_session() -> AsyncIterator[AsyncSession]:
+    async with AsyncSession(engine, expire_on_commit=False) as session:
+        await session.connection(execution_options={"isolation_level": "READ COMMITTED"})
+        yield session
+
+
+async def get_admin_writer(
+    token: Annotated[str, Depends(oauth2_scheme)],
+    session: Annotated[AsyncSession, Depends(get_admin_write_session)],
+) -> User:
+    return await get_current_user(token, session)
+
+
+async def lock_user_for_admin_change(
+    session: AsyncSession, actor_id: UUID, user_id: UUID, role: RoleEnum | None
+) -> User:
+    await session.execute(text("LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE"))
+    actor_role = await session.scalar(select(User.role).where(User.id == actor_id))
+    if actor_role != RoleEnum.ADMIN:
+        raise HTTPException(status_code=403, detail="Administrator access is required")
+    if actor_id == user_id and role != RoleEnum.ADMIN:
+        message = "Cannot delete your own account" if role is None else "Cannot demote your own account"
+        raise HTTPException(status_code=400, detail=message)
+    target = await session.get(User, user_id, populate_existing=True)
+    if target is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    if target.role == RoleEnum.ADMIN and role != RoleEnum.ADMIN:
+        count = await session.scalar(select(func.count()).select_from(User).where(User.role == RoleEnum.ADMIN))
+        if count <= 1:
+            message = "Cannot delete the last administrator" if role is None else "Cannot demote the last administrator"
+            raise HTTPException(status_code=409, detail=message)
+    return target
 
 
 @router.get("/stats")
@@ -47,39 +83,22 @@ async def list_users(
 async def update_user_role(
     user_id: UUID,
     body: RoleUpdate,
-    session: Annotated[AsyncSession, Depends(get_db)],
-    current_user: Annotated[User, Depends(require_role(RoleEnum.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_admin_write_session)],
+    current_user: Annotated[User, Depends(get_admin_writer)],
 ) -> dict[str, UserRead]:
-    if current_user.id == user_id and body.role != RoleEnum.ADMIN:
-        raise HTTPException(status_code=400, detail="Cannot demote your own account")
-    target = await session.get(User, user_id)
-    if target is None:
-        raise HTTPException(status_code=404, detail="User not found")
-    if target.role == RoleEnum.ADMIN and body.role != RoleEnum.ADMIN:
-        result = await session.execute(select(func.count()).select_from(User).where(User.role == RoleEnum.ADMIN))
-        if result.scalar_one() <= 1:
-            raise HTTPException(status_code=409, detail="Cannot demote the last administrator")
+    target = await lock_user_for_admin_change(session, current_user.id, user_id, body.role)
     target.role = body.role
     await session.commit()
-    await session.refresh(target)
     return {"user": target}
 
 
 @router.delete("/users/{user_id}")
 async def delete_user(
     user_id: UUID,
-    session: Annotated[AsyncSession, Depends(get_db)],
-    current_user: Annotated[User, Depends(require_role(RoleEnum.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_admin_write_session)],
+    current_user: Annotated[User, Depends(get_admin_writer)],
 ) -> dict[str, str]:
-    if current_user.id == user_id:
-        raise HTTPException(status_code=400, detail="Cannot delete your own account")
-    target = await session.get(User, user_id)
-    if target is None:
-        raise HTTPException(status_code=404, detail="User not found")
-    if target.role == RoleEnum.ADMIN:
-        result = await session.execute(select(func.count()).select_from(User).where(User.role == RoleEnum.ADMIN))
-        if result.scalar_one() <= 1:
-            raise HTTPException(status_code=409, detail="Cannot delete the last administrator")
+    target = await lock_user_for_admin_change(session, current_user.id, user_id, None)
     await session.delete(target)
     await session.commit()
     return {"message": "User deleted successfully"}

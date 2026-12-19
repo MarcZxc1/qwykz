@@ -34,28 +34,16 @@ async function addNodeAdmin(
   if (framework === "express") {
     await Promise.all([
       writeTemplate(targetDir, "src/controllers/admin.controller.ts", "express/admin.controller.ts"),
-      writeTemplate(
-        targetDir,
-        "src/middlewares/admin.guard.ts",
-        authTarget === "local" ? "express/admin.guard.ts" : "express/admin.guard.external.ts",
-      ),
+      writeTemplate(targetDir, "src/middlewares/admin.guard.ts", "express/admin.guard.ts"),
       writeTemplate(targetDir, "src/routes/admin.routes.ts", "express/admin.routes.ts"),
     ]);
   } else if (framework === "hono") {
     await Promise.all([
-      writeTemplate(
-        targetDir,
-        "src/middlewares/admin.guard.ts",
-        authTarget === "local" ? "hono/admin.guard.ts" : "hono/admin.guard.external.ts",
-      ),
+      writeTemplate(targetDir, "src/middlewares/admin.guard.ts", "hono/admin.guard.ts"),
       writeTemplate(targetDir, "src/routes/admin.routes.ts", "hono/admin.routes.ts"),
     ]);
   } else {
-    await writeTemplate(
-      targetDir,
-      "src/routes/admin.routes.ts",
-      authTarget === "local" ? "elysia/admin.routes.ts" : "elysia/admin.routes.external.ts",
-    );
+    await writeTemplate(targetDir, "src/routes/admin.routes.ts", "elysia/admin.routes.ts");
   }
 
   const serverPath = "src/index.ts";
@@ -96,6 +84,7 @@ async function addNodeAdmin(
     server = replaceOnce(server, "  .use(userRouter)\n", "  .use(userRouter)\n  .use(adminRouter)\n", serverPath);
   }
   await updateText(targetDir, serverPath, server);
+  await writeTemplate(targetDir, "src/lib/admin-users.ts", "admin/prisma/admin-users.ts");
   await writeTemplate(targetDir, "scripts/promote-admin.ts", "express/promote-admin.ts");
 
   const packagePath = join(targetDir, "package.json");
@@ -103,6 +92,10 @@ async function addNodeAdmin(
     scripts: Record<string, string>;
   };
   packageJson.scripts["admin:promote"] = "bun run scripts/promote-admin.ts";
+  if (authTarget !== "local") {
+    await writeTemplate(targetDir, "scripts/enroll-admin-user.ts", "admin/prisma/enroll-admin-user.ts");
+    packageJson.scripts["admin:enroll"] = "bun run scripts/enroll-admin-user.ts";
+  }
   await writeFile(packagePath, `${JSON.stringify(packageJson, null, 2)}\n`);
 }
 
@@ -128,8 +121,16 @@ async function addPythonAdmin(targetDir: string): Promise<void> {
 }
 
 async function addGoAdmin(targetDir: string): Promise<void> {
-  await writeTemplate(targetDir, "internal/handlers/admin.go", "admin/go/admin.go");
-  await writeTemplate(targetDir, "cmd/promote-admin/main.go", "admin/go/promote-admin-main.go");
+  const moduleName = (await readText(targetDir, "go.mod")).match(/^module (\S+)$/m)?.[1];
+  if (!moduleName) throw new Error("Could not read the generated Go module name");
+  for (const [path, template] of [
+    ["internal/handlers/admin.go", "admin/go/admin.go"],
+    ["cmd/promote-admin/main.go", "admin/go/promote-admin-main.go"],
+  ] as const) {
+    const destination = join(targetDir, path);
+    await mkdir(dirname(destination), { recursive: true });
+    await writeFile(destination, (await readTemplate(template)).replaceAll("qwykz-app", moduleName));
+  }
   const path = "cmd/api/main.go";
   let source = await readText(targetDir, path);
   source = replaceOnce(
@@ -150,7 +151,9 @@ async function addRustAdmin(targetDir: string): Promise<void> {
   await writeTemplate(targetDir, "src/api/handlers/admin.rs", "admin/rust/admin.rs");
   await writeTemplate(targetDir, "src/bin/promote_admin.rs", "admin/rust/promote_admin.rs");
   const handlerModule = "src/api/handlers/mod.rs";
-  await updateText(targetDir, handlerModule, `${await readText(targetDir, handlerModule)}\npub mod admin;\n`);
+  await updateText(targetDir, handlerModule, `pub mod admin;\n${await readText(targetDir, handlerModule)}`);
+  const cargo = await readText(targetDir, "Cargo.toml");
+  await updateText(targetDir, "Cargo.toml", cargo.replace(/^name = (.+)$/m, "$&\ndefault-run = $1"));
 
   const path = "src/main.rs";
   let source = await readText(targetDir, path);
@@ -166,11 +169,14 @@ async function addRustAdmin(targetDir: string): Promise<void> {
     source,
     "        .nest(\"/api/users\", users_routes)\n",
     "        .nest(\"/api/users\", users_routes)\n" +
-      "        .nest(\"/api/admin\", Router::new()\n" +
-      "            .route(\"/stats\", get(admin::stats))\n" +
-      "            .route(\"/users\", get(admin::list_users))\n" +
-      "            .route(\"/users/:id/role\", patch(admin::update_user_role))\n" +
-      "            .route(\"/users/:id\", delete(admin::delete_user)))\n",
+      "        .nest(\n" +
+      "            \"/api/admin\",\n" +
+      "            Router::new()\n" +
+      "                .route(\"/stats\", get(admin::stats))\n" +
+      "                .route(\"/users\", get(admin::list_users))\n" +
+      "                .route(\"/users/:id/role\", patch(admin::update_user_role))\n" +
+      "                .route(\"/users/:id\", delete(admin::delete_user)),\n" +
+      "        )\n",
     path,
   );
   await updateText(targetDir, path, source);
@@ -238,20 +244,26 @@ async function addBackendAdmin(
   }
 }
 
-export function validateAdminOptions(options: ProjectOptions): void {
-  if (!options.adminModule) return;
-  const supported = new Set([...BACKENDS, ...FRONTENDS, "nextjs", "monorepo"]);
-  if (!supported.has(options.framework)) {
-    throw new Error(`The Admin module is not supported for framework ${options.framework}`);
+export function getAdminOptionError(options: ProjectOptions): string | undefined {
+  if (options.learn) return "--admin cannot be combined with --learn. Choose the standard scaffold to use the Admin module.";
+  if (!BACKENDS.has(options.framework) && !FRONTENDS.has(options.framework) &&
+      options.framework !== "nextjs" && options.framework !== "monorepo") {
+    return `The Admin module is not supported for framework ${options.framework}`;
   }
   if (options.framework === "monorepo" &&
       (!options.backendFramework || !BACKENDS.has(options.backendFramework) ||
        !options.frontendFramework || !FRONTENDS.has(options.frontendFramework))) {
-    throw new Error("The Admin module in a monorepo requires a supported backend and React or Vue frontend.");
+    return "The Admin module in a monorepo requires a supported backend and React or Vue frontend.";
   }
   if (options.framework === "nextjs" && options.authTarget !== "local") {
-    throw new Error("The Admin module for Next.js currently requires local authentication.");
+    return "The Admin module for Next.js currently requires local authentication.";
   }
+}
+
+export function validateAdminOptions(options: ProjectOptions): void {
+  if (!options.adminModule) return;
+  const error = getAdminOptionError(options);
+  if (error) throw new Error(error);
 }
 
 export async function applyAdminModule(rootDir: string, options: ProjectOptions): Promise<void> {
@@ -291,9 +303,9 @@ async function addFrontendAdmin(
     let app = await readText(targetDir, appPath);
     if (options.authTarget === "clerk") {
       app = replaceOnce(app, "import { useState, useEffect } from 'react'\n", "import { useState, useEffect } from 'react'\nimport AdminPanel from './components/AdminPanel'\n", appPath);
-      app = replaceOnce(app, "  const [backendStatus, setBackendStatus] = useState<string>(\"Testing connection...\")\n", "  const [backendStatus, setBackendStatus] = useState<string>(\"Testing connection...\")\n  const [adminToken, setAdminToken] = useState<string | null>(null)\n", appPath);
-      app = replaceOnce(app, "  return (\n    <div className=\"min-h-screen bg-gray-100\">", "  if (adminToken) return <AdminPanel token={adminToken} onBack={() => setAdminToken(null)} />\n\n  return (\n    <div className=\"min-h-screen bg-gray-100\">", appPath);
-      app = replaceOnce(app, "              <UserButton />", "              <button onClick={async () => setAdminToken(await getToken() || '')} className=\"mr-4 rounded-md bg-gray-100 px-4 py-2 text-sm\">Admin</button>\n              <UserButton />", appPath);
+      app = replaceOnce(app, "  const [backendStatus, setBackendStatus] = useState<string>(\"Testing connection...\")\n", "  const [backendStatus, setBackendStatus] = useState<string>(\"Testing connection...\")\n  const [adminMode, setAdminMode] = useState(false)\n", appPath);
+      app = replaceOnce(app, "  return (\n    <div className=\"min-h-screen bg-gray-100\">", "  if (adminMode) return <AdminPanel getToken={getToken} onBack={() => setAdminMode(false)} />\n\n  return (\n    <div className=\"min-h-screen bg-gray-100\">", appPath);
+      app = replaceOnce(app, "              <UserButton />", "              <button onClick={() => setAdminMode(true)} className=\"mr-4 rounded-md bg-gray-100 px-4 py-2 text-sm\">Admin</button>\n              <UserButton />", appPath);
     } else if (options.authTarget === "supabase") {
       app = replaceOnce(app, "import { AuthProvider, useAuth } from './lib/AuthContext'\n", "import { AuthProvider, useAuth } from './lib/AuthContext'\nimport AdminPanel from './components/AdminPanel'\n", appPath);
       app = replaceOnce(app, "  const [backendStatus, setBackendStatus] = useState<string>(\"Testing connection...\")\n", "  const [backendStatus, setBackendStatus] = useState<string>(\"Testing connection...\")\n  const [adminMode, setAdminMode] = useState(false)\n", appPath);
@@ -315,9 +327,9 @@ async function addFrontendAdmin(
     let app = await readText(targetDir, appPath);
     app = replaceOnce(app, "<script setup lang=\"ts\">\n", "<script setup lang=\"ts\">\nimport AdminPanel from './components/AdminPanel.vue'\n", appPath);
     if (options.authTarget === "clerk") {
-      app = replaceOnce(app, "const backendStatus = ref<string>('Testing connection...')\n", "const backendStatus = ref<string>('Testing connection...')\nconst adminMode = ref(false)\nconst adminToken = ref<string | null>(null)\n", appPath);
-      app = replaceOnce(app, '  <div v-if="isSignedIn" class="min-h-screen bg-gray-100">', '  <AdminPanel v-if="isSignedIn && adminMode && adminToken" :token="adminToken" @back="adminMode = false" />\n  <div v-else-if="isSignedIn" class="min-h-screen bg-gray-100">', appPath);
-      app = replaceOnce(app, '            <UserButton />', '            <button class="mr-4 rounded-md bg-gray-100 px-4 py-2 text-sm" @click="getToken().then(value => { adminToken = value; adminMode = true })">Admin</button>\n            <UserButton />', appPath);
+      app = replaceOnce(app, "const backendStatus = ref<string>('Testing connection...')\n", "const backendStatus = ref<string>('Testing connection...')\nconst adminMode = ref(false)\n", appPath);
+      app = replaceOnce(app, '  <div v-if="isSignedIn" class="min-h-screen bg-gray-100">', '  <AdminPanel v-if="isSignedIn && adminMode" :get-token="getToken" @back="adminMode = false" />\n  <div v-else-if="isSignedIn" class="min-h-screen bg-gray-100">', appPath);
+      app = replaceOnce(app, '            <UserButton />', '            <button class="mr-4 rounded-md bg-gray-100 px-4 py-2 text-sm" @click="adminMode = true">Admin</button>\n            <UserButton />', appPath);
     } else if (options.authTarget === "supabase") {
       app = replaceOnce(app, "const backendStatus = ref<string>('Testing connection...')\n", "const backendStatus = ref<string>('Testing connection...')\nconst adminMode = ref(false)\n", appPath);
       app = replaceOnce(app, '  <div v-else-if="session" class="min-h-screen bg-gray-100">', '  <AdminPanel v-else-if="session && adminMode" :token="session.access_token" :current-user-id="user?.id" @back="adminMode = false" />\n  <div v-else-if="session" class="min-h-screen bg-gray-100">', appPath);
@@ -336,6 +348,7 @@ async function addFrontendAdmin(
 
 async function addNextAdmin(targetDir: string): Promise<void> {
   await writeTemplate(targetDir, "lib/admin.ts", "nextjs/admin.lib.ts");
+  await writeTemplate(targetDir, "lib/admin-users.ts", "admin/prisma/admin-users.ts");
   await writeTemplate(targetDir, "scripts/promote-admin.ts", "nextjs/promote-admin.ts");
   await writeTemplate(targetDir, "app/api/admin/stats/route.ts", "nextjs/admin.stats.route.ts");
   await writeTemplate(targetDir, "app/api/admin/users/route.ts", "nextjs/admin.users.route.ts");

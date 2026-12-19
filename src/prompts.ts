@@ -10,6 +10,7 @@ import {
 import pc from "picocolors";
 import { resolve } from "node:path";
 import { readFileSync } from "node:fs";
+import { getAdminOptionError } from "./generator/admin-module";
 import { registry } from "./plugins/registry";
 import type {
   AuthTarget,
@@ -86,6 +87,18 @@ export const isLearnMode = hasFlag("--learn");
 
 /** Opt-in admin module with role-protected endpoints: --admin */
 export const isAdminModule = hasFlag("--admin");
+
+async function promptForAdmin(options: ProjectOptions): Promise<ProjectOptions> {
+  if (isAdminModule) return { ...options, adminModule: true };
+  if (getAdminOptionError(options)) return options;
+
+  const includeAdmin = await confirm({
+    message: "Include the Admin module (role-protected user management)?",
+    initialValue: false,
+  });
+  stopOnCancel(includeAdmin);
+  return includeAdmin ? { ...options, adminModule: true } : options;
+}
 
 function parseCiFlag(): CiTarget | undefined {
   const raw = getFlagValue("--ci");
@@ -346,7 +359,7 @@ Options:
       ...(ciTarget !== "none" ? { ciTarget } : {}),
     });
 
-    if (resolved) return resolved;
+    if (resolved) return promptForAdmin(resolved);
   }
 
   const projectType = await select({
@@ -578,18 +591,7 @@ Options:
     ciTarget = includeCi ? "github" : "none";
   }
 
-  let includeAdmin = isAdminModule;
-  const supportsAdminModule = ["express", "hono", "elysia", "python", "go", "rust", "laravel", "react", "vue", "nextjs", "monorepo"].includes(framework as string);
-  if (!includeAdmin && supportsAdminModule) {
-    const shouldIncludeAdmin = await confirm({
-      message: "Include the functional Admin module (role-protected user management)?",
-      initialValue: false,
-    });
-    stopOnCancel(shouldIncludeAdmin);
-    includeAdmin = shouldIncludeAdmin;
-  }
-
-  return {
+  return promptForAdmin({
     framework: framework as Framework,
     projectName: normalizePackageName(String(projectName)),
     dbTarget: dbTarget as DbTarget,
@@ -608,8 +610,7 @@ Options:
     deploymentTarget,
     learn: isLearnSelected,
     ...(ciTarget !== "none" ? { ciTarget } : {}),
-    ...(includeAdmin ? { adminModule: true } : {}),
-  };
+  });
 }
 
 export async function promptForAutomaticSetup(options: ProjectOptions) {

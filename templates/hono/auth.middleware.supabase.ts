@@ -21,8 +21,7 @@ export const authMiddleware: MiddlewareHandler = async (c, next) => {
     if (error || !user) {
       throw new HttpError(401, "Invalid or expired Supabase token");
     }
-    const role = user.app_metadata?.qwykz_role;
-    c.set("user", { id: user.id, role: typeof role === "string" ? role : undefined });
+    c.set("user", { id: user.id, role: user.role });
     await next();
   } catch (error) {
     if (error instanceof HttpError) throw error;

@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { prisma } from "../lib/prisma";
+import { mutateAdminUser } from "../lib/admin-users";
 import { authMiddleware } from "../middlewares/auth.middleware";
 import { requireAdmin } from "../middlewares/admin.guard";
 
@@ -27,37 +28,15 @@ adminRouter.get("/users", async (c) => {
 adminRouter.patch("/users/:id/role", async (c) => {
   const { id } = c.req.param();
   const actor = c.get("user");
-  const body = await c.req.json<{ role?: string }>();
-  if (body.role !== "USER" && body.role !== "ADMIN") {
+  const body = await c.req.json<{ role?: string }>().catch(() => null);
+  if (body?.role !== "USER" && body?.role !== "ADMIN") {
     return c.json({ error: "Invalid role. Must be USER or ADMIN." }, 400);
   }
-  if (actor.id === id && body.role !== "ADMIN") {
-    return c.json({ error: "Cannot demote your own account." }, 400);
-  }
-  const target = await prisma.user.findUnique({ where: { id }, select: { role: true } });
-  if (!target) return c.json({ error: "User not found." }, 404);
-  if (target.role === "ADMIN" && body.role === "USER") {
-    const admins = await prisma.user.count({ where: { role: "ADMIN" } });
-    if (admins <= 1) return c.json({ error: "Cannot demote the last administrator." }, 409);
-  }
-  const user = await prisma.user.update({
-    where: { id },
-    data: { role: body.role },
-    select: { id: true, email: true, role: true },
-  });
-  return c.json({ user });
+  const result = await mutateAdminUser(actor.id, id, body.role);
+  return c.json(result.body, result.status);
 });
 
 adminRouter.delete("/users/:id", async (c) => {
-  const { id } = c.req.param();
-  const actor = c.get("user");
-  if (actor.id === id) return c.json({ error: "Cannot delete your own account." }, 400);
-  const target = await prisma.user.findUnique({ where: { id }, select: { role: true } });
-  if (!target) return c.json({ error: "User not found." }, 404);
-  if (target.role === "ADMIN") {
-    const admins = await prisma.user.count({ where: { role: "ADMIN" } });
-    if (admins <= 1) return c.json({ error: "Cannot delete the last administrator." }, 409);
-  }
-  await prisma.user.delete({ where: { id } });
-  return c.json({ message: "User deleted successfully" });
+  const result = await mutateAdminUser(c.get("user").id, c.req.param("id"), null);
+  return c.json(result.body, result.status);
 });

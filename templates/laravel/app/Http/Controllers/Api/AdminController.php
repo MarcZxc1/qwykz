@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\User;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 
 class AdminController extends Controller
@@ -35,28 +36,39 @@ class AdminController extends Controller
         $validated = $request->validate([
             'role' => ['required', Rule::in(['USER', 'ADMIN'])],
         ]);
-        $user = User::findOrFail($id);
-        if ((string) $request->user()->id === $id && $validated['role'] !== 'ADMIN') {
-            return response()->json(['error' => 'Cannot demote your own account'], 400);
-        }
-        if ($user->role === 'ADMIN' && $validated['role'] !== 'ADMIN' && User::where('role', 'ADMIN')->count() <= 1) {
-            return response()->json(['error' => 'Cannot demote the last administrator'], 409);
-        }
-        $user->role = $validated['role'];
-        $user->save();
-        return response()->json(['user' => $user->only(['id', 'email', 'role'])]);
+        return $this->changeUser($request, $id, $validated['role']);
     }
 
     public function deleteUser(Request $request, string $id)
     {
-        if ((string) $request->user()->id === $id) {
-            return response()->json(['error' => 'Cannot delete your own account'], 400);
-        }
-        $user = User::findOrFail($id);
-        if ($user->role === 'ADMIN' && User::where('role', 'ADMIN')->count() <= 1) {
-            return response()->json(['error' => 'Cannot delete the last administrator'], 409);
-        }
-        $user->delete();
-        return response()->json(['message' => 'User deleted successfully']);
+        return $this->changeUser($request, $id, null);
+    }
+
+    private function changeUser(Request $request, string $id, ?string $role)
+    {
+        return DB::transaction(function () use ($request, $id, $role) {
+            if (DB::getDriverName() === 'pgsql') {
+                DB::statement('LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE');
+            }
+            $actorId = $request->user()->getKey();
+            if (User::whereKey($actorId)->value('role') !== 'ADMIN') {
+                return response()->json(['error' => 'Administrator access is required'], 403);
+            }
+            $user = User::findOrFail($id);
+            if ($user->getKey() === $actorId && $role !== 'ADMIN') {
+                return response()->json(['error' => 'Cannot remove your own administrator access'], 400);
+            }
+            if ($user->role === 'ADMIN' && $role !== 'ADMIN' &&
+                User::where('role', 'ADMIN')->count() <= 1) {
+                return response()->json(['error' => 'Cannot remove the last administrator'], 409);
+            }
+            if ($role === null) {
+                $user->delete();
+                return response()->json(['message' => 'User deleted successfully']);
+            }
+            $user->role = $role;
+            $user->save();
+            return response()->json(['user' => $user->only(['id', 'email', 'role'])]);
+        }, 3);
     }
 }

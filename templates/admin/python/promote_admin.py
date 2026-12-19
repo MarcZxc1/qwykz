@@ -8,9 +8,9 @@ from app.models.user import RoleEnum, User
 
 
 async def main() -> int:
-    email = sys.argv[1].strip().lower() if len(sys.argv) == 2 else ""
+    email = sys.argv[1].strip() if len(sys.argv) == 2 else ""
     if not email:
-        print("Usage: python scripts/promote_admin.py <email>", file=sys.stderr)
+        print("Usage: python -m scripts.promote_admin <email>", file=sys.stderr)
         return 2
     async for session in get_db():
         result = await session.execute(select(User).where(User.email == email))

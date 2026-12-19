@@ -22,12 +22,7 @@ export const authMiddleware = new Elysia().derive({ as: "scoped" }, async ({ req
       throw new HttpError(401, "Invalid or expired Supabase token");
     }
     return {
-      user: {
-        id: user.id,
-        role: typeof user.app_metadata?.qwykz_role === "string"
-          ? user.app_metadata.qwykz_role
-          : undefined,
-      },
+      user: { id: user.id, role: user.role },
     };
   } catch (error) {
     if (error instanceof HttpError) throw error;

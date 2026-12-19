@@ -61,6 +61,7 @@ describe("GitHub Actions CI Workflow Generator", () => {
     expect(yaml).toContain("pip install -r requirements.txt");
     expect(yaml).toContain("ruff check .");
     expect(yaml).toContain('DATABASE_URL: "postgresql://postgres:postgres@localhost:5432/ci_test"');
+    expect(yaml).toContain('JWT_SECRET: "qwykz-ci-placeholder-for-import-checks"');
     expect(yaml).toContain("pytest");
   });
 

@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/joho/godotenv"
 	"qwykz-app/internal/database"
 	"qwykz-app/internal/models"
 )
@@ -14,6 +15,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "Usage: go run ./cmd/promote-admin <email>")
 		os.Exit(2)
 	}
+	_ = godotenv.Load()
 	database.Connect()
 	result := database.DB.Model(&models.User{}).
 		Where("email = ?", strings.ToLower(strings.TrimSpace(os.Args[1]))).

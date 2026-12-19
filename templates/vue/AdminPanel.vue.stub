@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { ref, watch } from 'vue'
 
 interface AdminUser {
   id: string
@@ -10,7 +10,7 @@ interface AdminUser {
   created_at?: string
 }
 
-const props = defineProps<{ token: string; currentUserId?: string }>()
+const props = defineProps<{ token?: string; getToken?: () => Promise<string | null>; currentUserId?: string }>()
 const emit = defineEmits<{ back: [] }>()
 const users = ref<AdminUser[]>([])
 const totalUsers = ref(0)
@@ -20,14 +20,21 @@ const pendingId = ref<string | null>(null)
 const error = ref<string | null>(null)
 const apiUrl = `${import.meta.env.VITE_API_URL.replace(/\/?$/, '/')}api/admin`
 
+const adminFetch = async (path: string, options?: RequestInit) => {
+  const accessToken = props.getToken ? await props.getToken() : props.token
+  if (!accessToken) throw new Error('Sign in to manage users.')
+  const headers = new Headers(options?.headers)
+  headers.set('Authorization', `Bearer ${accessToken}`)
+  return fetch(`${apiUrl}${path}`, { ...options, headers })
+}
+
 const loadData = async () => {
   loading.value = true
   error.value = null
   try {
-    const headers = { Authorization: `Bearer ${props.token}` }
     const [statsResponse, usersResponse] = await Promise.all([
-      fetch(`${apiUrl}/stats`, { headers }),
-      fetch(`${apiUrl}/users`, { headers }),
+      adminFetch("/stats"),
+      adminFetch("/users"),
     ])
     if (!statsResponse.ok || !usersResponse.ok) {
       const response = !statsResponse.ok ? statsResponse : usersResponse
@@ -48,9 +55,9 @@ const updateRole = async (user: AdminUser) => {
   pendingId.value = user.id
   error.value = null
   try {
-    const response = await fetch(`${apiUrl}/users/${encodeURIComponent(user.id)}/role`, {
+    const response = await adminFetch(`/users/${encodeURIComponent(user.id)}/role`, {
       method: 'PATCH',
-      headers: { Authorization: `Bearer ${props.token}`, 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ role: user.role === 'ADMIN' ? 'USER' : 'ADMIN' }),
     })
     if (!response.ok) throw new Error(`Could not update role (${response.status}).`)
@@ -67,9 +74,8 @@ const deleteUser = async (user: AdminUser) => {
   pendingId.value = user.id
   error.value = null
   try {
-    const response = await fetch(`${apiUrl}/users/${encodeURIComponent(user.id)}`, {
+    const response = await adminFetch(`/users/${encodeURIComponent(user.id)}`, {
       method: 'DELETE',
-      headers: { Authorization: `Bearer ${props.token}` },
     })
     if (!response.ok) throw new Error(`Could not delete user (${response.status}).`)
     await loadData()
@@ -80,7 +86,7 @@ const deleteUser = async (user: AdminUser) => {
   }
 }
 
-onMounted(() => void loadData())
+watch(() => props.token, () => void loadData(), { immediate: true })
 </script>
 
 <template>

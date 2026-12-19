@@ -25,8 +25,7 @@ export async function authMiddleware(req: AuthRequest, _res: Response, next: Nex
     if (error || !user) {
       return next(new HttpError(401, "Invalid or expired Supabase token"));
     }
-    const role = user.app_metadata?.qwykz_role;
-    req.user = { id: user.id, role: typeof role === "string" ? role : undefined };
+    req.user = { id: user.id, role: user.role };
     next();
   } catch (error) {
     next(new HttpError(401, "Invalid or expired token"));

@@ -1,10 +1,15 @@
 package handlers
 
 import (
+	"database/sql"
+	"errors"
+
 	"github.com/gofiber/fiber/v2"
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+
 	"qwykz-app/internal/database"
 	"qwykz-app/internal/models"
-	"gorm.io/gorm"
 )
 
 type roleUpdate struct {
@@ -45,60 +50,77 @@ func AdminUpdateUserRole(c *fiber.Ctx) error {
 	if err := c.BodyParser(&body); err != nil || (body.Role != models.RoleUser && body.Role != models.RoleAdmin) {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Invalid role. Must be USER or ADMIN."})
 	}
-	if c.Locals("userID") == c.Params("id") && body.Role != models.RoleAdmin {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Cannot demote your own account"})
+	user, err := changeAdminUser(c, body.Role)
+	if err != nil {
+		return adminChangeError(c, err)
 	}
-	var user models.User
-	if err := database.DB.First(&user, "id = ?", c.Params("id")).Error; err != nil {
-		if err == gorm.ErrRecordNotFound {
-			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "User not found"})
-		}
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to retrieve user"})
-	}
-	if user.Role == models.RoleAdmin && body.Role != models.RoleAdmin {
-		var count int64
-		if err := database.DB.Model(&models.User{}).Where("role = ?", models.RoleAdmin).Count(&count).Error; err != nil {
-			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to verify administrator count"})
-		}
-		if count <= 1 {
-			return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": "Cannot demote the last administrator"})
-		}
-	}
-	if err := database.DB.Model(&user).Update("role", body.Role).Error; err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to update user role"})
-	}
-	user.Role = body.Role
 	return c.JSON(fiber.Map{
-		"user": fiber.Map{
-			"id":    user.ID,
-			"email": user.Email,
-			"role":  user.Role,
-		},
+		"user": fiber.Map{"id": user.ID, "email": user.Email, "role": user.Role},
 	})
 }
 
 func AdminDeleteUser(c *fiber.Ctx) error {
-	if c.Locals("userID") == c.Params("id") {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Cannot delete your own account"})
-	}
-	var user models.User
-	if err := database.DB.First(&user, "id = ?", c.Params("id")).Error; err != nil {
-		if err == gorm.ErrRecordNotFound {
-			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "User not found"})
-		}
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to retrieve user"})
-	}
-	if user.Role == models.RoleAdmin {
-		var count int64
-		if err := database.DB.Model(&models.User{}).Where("role = ?", models.RoleAdmin).Count(&count).Error; err != nil {
-			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to verify administrator count"})
-		}
-		if count <= 1 {
-			return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": "Cannot delete the last administrator"})
-		}
-	}
-	if err := database.DB.Delete(&user).Error; err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to delete user"})
+	if _, err := changeAdminUser(c, ""); err != nil {
+		return adminChangeError(c, err)
 	}
 	return c.JSON(fiber.Map{"message": "User deleted successfully"})
+}
+
+// An empty role means deletion.
+func changeAdminUser(c *fiber.Ctx, role models.Role) (models.User, error) {
+	var target models.User
+	id, err := uuid.Parse(c.Params("id"))
+	if err != nil {
+		return target, fiber.NewError(fiber.StatusBadRequest, "Invalid user ID")
+	}
+	subject, _ := c.Locals("userID").(string)
+	actorID, err := uuid.Parse(subject)
+	if err != nil {
+		return target, fiber.NewError(fiber.StatusForbidden, "Administrator access is required")
+	}
+
+	err = database.DB.WithContext(c.UserContext()).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec("LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE").Error; err != nil {
+			return err
+		}
+		var actor models.User
+		err := tx.Select("role").First(&actor, "id = ?", actorID).Error
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+		if actor.Role != models.RoleAdmin {
+			return fiber.NewError(fiber.StatusForbidden, "Administrator access is required")
+		}
+		if actorID == id && role != models.RoleAdmin {
+			return fiber.NewError(fiber.StatusBadRequest, "Cannot remove your own administrator access")
+		}
+		if err := tx.First(&target, "id = ?", id).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return fiber.NewError(fiber.StatusNotFound, "User not found")
+			}
+			return err
+		}
+		if target.Role == models.RoleAdmin && role != models.RoleAdmin {
+			var count int64
+			if err := tx.Model(&models.User{}).Where("role = ?", models.RoleAdmin).Count(&count).Error; err != nil {
+				return err
+			}
+			if count <= 1 {
+				return fiber.NewError(fiber.StatusConflict, "Cannot remove the last administrator")
+			}
+		}
+		if role == "" {
+			return tx.Delete(&target).Error
+		}
+		return tx.Model(&target).Update("role", role).Error
+	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	return target, err
+}
+
+func adminChangeError(c *fiber.Ctx, err error) error {
+	var httpError *fiber.Error
+	if errors.As(err, &httpError) {
+		return c.Status(httpError.Code).JSON(fiber.Map{"error": httpError.Message})
+	}
+	return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Admin operation failed"})
 }

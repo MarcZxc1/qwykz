@@ -10,12 +10,13 @@ interface AdminUser {
 }
 
 interface AdminPanelProps {
-  token: string;
+  token?: string;
+  getToken?: () => Promise<string | null>;
   currentUserId?: string;
   onBack: () => void;
 }
 
-export default function AdminPanel({ token, currentUserId, onBack }: AdminPanelProps) {
+export default function AdminPanel({ token, getToken, currentUserId, onBack }: AdminPanelProps) {
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [totalUsers, setTotalUsers] = useState(0);
   const [adminCount, setAdminCount] = useState(0);
@@ -25,14 +26,21 @@ export default function AdminPanel({ token, currentUserId, onBack }: AdminPanelP
 
   const apiUrl = `${import.meta.env.VITE_API_URL.replace(/\/?$/, "/")}api/admin`;
 
+  async function adminFetch(path: string, options?: RequestInit) {
+    const accessToken = getToken ? await getToken() : token;
+    if (!accessToken) throw new Error("Sign in to manage users.");
+    const headers = new Headers(options?.headers);
+    headers.set("Authorization", `Bearer ${accessToken}`);
+    return fetch(`${apiUrl}${path}`, { ...options, headers });
+  }
+
   async function loadData() {
     setLoading(true);
     setError(null);
     try {
-      const headers = { Authorization: `Bearer ${token}` };
       const [statsResponse, usersResponse] = await Promise.all([
-        fetch(`${apiUrl}/stats`, { headers }),
-        fetch(`${apiUrl}/users`, { headers }),
+        adminFetch("/stats"),
+        adminFetch("/users"),
       ]);
       if (!statsResponse.ok || !usersResponse.ok) {
         const response = !statsResponse.ok ? statsResponse : usersResponse;
@@ -58,9 +66,9 @@ export default function AdminPanel({ token, currentUserId, onBack }: AdminPanelP
     setPendingId(user.id);
     setError(null);
     try {
-      const response = await fetch(`${apiUrl}/users/${encodeURIComponent(user.id)}/role`, {
+      const response = await adminFetch(`/users/${encodeURIComponent(user.id)}/role`, {
         method: "PATCH",
-        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ role }),
       });
       if (!response.ok) throw new Error(`Could not update role (${response.status}).`);
@@ -77,9 +85,8 @@ export default function AdminPanel({ token, currentUserId, onBack }: AdminPanelP
     setPendingId(user.id);
     setError(null);
     try {
-      const response = await fetch(`${apiUrl}/users/${encodeURIComponent(user.id)}`, {
+      const response = await adminFetch(`/users/${encodeURIComponent(user.id)}`, {
         method: "DELETE",
-        headers: { Authorization: `Bearer ${token}` },
       });
       if (!response.ok) throw new Error(`Could not delete user (${response.status}).`);
       await loadData();
