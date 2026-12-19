@@ -582,6 +582,19 @@ describe("qwykz CLI integration", () => {
     expect(ciContent).toContain("working-directory: backend");
     expect(ciContent).toContain("go test -v ./...");
     expect(ciContent).toContain("go vet ./...");
+
+    const cwd = join(testDir, projectName);
+    expect(Bun.spawnSync(["git", "init", "--quiet"], { cwd }).exitCode).toBe(0);
+    const emptyGlobalIgnore = join(testDir, "empty-gitignore");
+    await Bun.write(emptyGlobalIgnore, "");
+    const ignored = Bun.spawnSync([
+      "git", "-c", `core.excludesFile=${emptyGlobalIgnore}`, "check-ignore",
+      "backend/.env", "backend/.env.local", "frontend/.env", "frontend/.env.example",
+    ], { cwd });
+    expect(ignored.exitCode).toBe(0);
+    expect(ignored.stdout.toString().trim().split(/\r?\n/)).toEqual([
+      "backend/.env", "backend/.env.local", "frontend/.env",
+    ]);
   });
 
   test("rejects unknown --ci target with non-zero exit code", async () => {
@@ -602,5 +615,21 @@ describe("qwykz CLI integration", () => {
     const stderr = await new Response(proc.stderr).text();
     expect(stderr).toContain("Unknown CI target");
   });
+
+  test.each([[["--ci"]], [["--ci="]], [["--ci", "--learn"]]])(
+    "rejects --ci without a value before generating files (%p)",
+    async (flags) => {
+      const projectName = "missing-ci-value";
+      const proc = Bun.spawn({
+        cmd: ["bun", "run", CLI_PATH, "--yes", "--name", projectName, ...flags],
+        cwd: testDir,
+        stderr: "pipe",
+      });
+
+      expect(await proc.exited).toBe(1);
+      expect(await new Response(proc.stderr).text()).toContain("--ci requires a target");
+      expect(existsSync(join(testDir, projectName))).toBe(false);
+    },
+  );
 });
 

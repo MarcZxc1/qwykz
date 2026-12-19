@@ -5,10 +5,11 @@ use uuid::Uuid;
 
 #[derive(Type, Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[sqlx(type_name = "user_role", rename_all = "UPPERCASE")]
+#[serde(rename_all = "UPPERCASE")]
 pub enum Role {
-    USER,
-    ADMIN,
-    MANAGER,
+    User,
+    Admin,
+    Manager,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]

@@ -1,17 +1,18 @@
-from typing import Any, List
+from typing import Annotated, Any
+
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
 
-from app.api.deps import get_db, get_current_user, require_role
-from app.models.user import User, UserRead, RoleEnum
+from app.api.deps import get_db, require_role
+from app.models.user import RoleEnum, User, UserRead
 
 router = APIRouter()
 
-@router.get("/", response_model=List[UserRead])
+@router.get("/", response_model=list[UserRead])
 async def list_users(
-    session: AsyncSession = Depends(get_db),
-    current_user: User = Depends(require_role(RoleEnum.ADMIN))
+    session: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_role(RoleEnum.ADMIN))],
 ) -> Any:
     """
     Get a list of users.

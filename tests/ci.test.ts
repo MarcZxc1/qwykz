@@ -46,6 +46,10 @@ describe("GitHub Actions CI Workflow Generator", () => {
     const yaml = generateGitHubCiWorkflow(makeOptions({ framework: "go" }));
     expect(yaml).toContain("actions/setup-go@v5");
     expect(yaml).toContain("go-version-file: go.mod");
+    expect(yaml).toContain("cache-dependency-path: go.sum");
+    expect(yaml).toContain("if [ ! -f go.sum ]; then");
+    expect(yaml.indexOf("go mod tidy")).toBeGreaterThan(-1);
+    expect(yaml.indexOf("go mod tidy")).toBeLessThan(yaml.indexOf("go vet ./..."));
     expect(yaml).toContain("go vet ./...");
     expect(yaml).toContain("go test -v ./...");
     expect(yaml).toContain("go build ./...");
@@ -56,12 +60,14 @@ describe("GitHub Actions CI Workflow Generator", () => {
     expect(yaml).toContain("actions/setup-python@v5");
     expect(yaml).toContain("pip install -r requirements.txt");
     expect(yaml).toContain("ruff check .");
+    expect(yaml).toContain('DATABASE_URL: "postgresql://postgres:postgres@localhost:5432/ci_test"');
     expect(yaml).toContain("pytest");
   });
 
   it("generates a Laravel CI workflow with PHP setup, Composer, and artisan test", () => {
     const yaml = generateGitHubCiWorkflow(makeOptions({ framework: "laravel" }));
     expect(yaml).toContain("shivammathur/setup-php@v2");
+    expect(yaml).toContain("php-version-file: .php-version");
     expect(yaml).toContain("composer install");
     expect(yaml).toContain("php artisan key:generate");
     expect(yaml).toContain("php artisan test");
@@ -134,6 +140,7 @@ describe("GitHub Actions CI Workflow Generator", () => {
       }),
     );
     expect(goMono).toContain("go-version-file: backend/go.mod");
+    expect(goMono).toContain("cache-dependency-path: backend/go.sum");
     expect(goMono).toContain("working-directory: backend");
     expect(goMono).toContain("go test -v ./...");
 
@@ -156,6 +163,7 @@ describe("GitHub Actions CI Workflow Generator", () => {
       }),
     );
     expect(laravelMono).toContain("working-directory: backend");
+    expect(laravelMono).toContain("php-version-file: backend/.php-version");
     expect(laravelMono).toContain("php artisan test");
   });
 
@@ -211,6 +219,27 @@ describe("GitHub Actions CI Workflow Generator", () => {
 });
 
 describe("ScaffoldPlan CI integration", () => {
+  it("preserves uppercase Rust role values for API responses and PostgreSQL", async () => {
+    const plan = await buildScaffoldPlan(makeOptions({ framework: "rust" }));
+    const models = plan.files.find((file) => file.path === "src/db/models.rs")?.content;
+    expect(models).toContain('#[serde(rename_all = "UPPERCASE")]');
+    expect(models).toContain('#[sqlx(type_name = "user_role", rename_all = "UPPERCASE")]');
+    expect(models).toContain("    Admin,");
+  });
+
+  it("keeps the administrator guard on the generated Rust users handler with Redis", async () => {
+    const plan = await buildScaffoldPlan(makeOptions({ framework: "rust", cachingTarget: "docker" }));
+    const handler = plan.files.find((file) => file.path === "src/api/handlers/users.rs")?.content;
+    expect(handler).toContain("RequireAdmin(_claims): RequireAdmin");
+    expect(handler).toContain("get_multiplexed_async_connection");
+  });
+
+  it("installs SQLAlchemy's asyncio dependency for the FastAPI import check", async () => {
+    const plan = await buildScaffoldPlan(makeOptions({ framework: "python" }));
+    const requirements = plan.files.find((file) => file.path === "requirements.txt")?.content;
+    expect(requirements?.split("\n")).toContain("sqlalchemy[asyncio]");
+  });
+
   it("omits .github/workflows/ci.yml when ciTarget is not set or none", async () => {
     const planDefault = await buildScaffoldPlan(makeOptions({ ciTarget: undefined }));
     expect(planDefault.files.some((f) => f.path === ".github/workflows/ci.yml")).toBe(false);

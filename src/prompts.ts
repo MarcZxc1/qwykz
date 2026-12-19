@@ -86,9 +86,12 @@ export const isLearnMode = hasFlag("--learn");
 
 function parseCiFlag(): CiTarget | undefined {
   const raw = getFlagValue("--ci");
-  if (raw === undefined) return undefined;
+  if (raw === undefined && !hasFlag("--ci")) return undefined;
   if (raw === "github" || raw === "none") return raw;
-  console.error(pc.red(`Error: Unknown CI target "${raw}". Supported values: github, none.`));
+  const message = !raw || raw.startsWith("-")
+    ? "--ci requires a target"
+    : `Unknown CI target "${raw}"`;
+  console.error(pc.red(`Error: ${message}. Supported values: github, none.`));
   process.exit(1);
 }
 
@@ -142,10 +145,10 @@ Options:
     process.exit(0);
   }
 
+  const ciFlag = parseCiFlag();
   const presetArg = getFlagValue("--preset");
   if (presetArg) {
     const { resolvePresetOptions } = await import("./presets");
-    const ciTarget = parseCiFlag();
     const name = getFlagValue("--name") ?? `qwykz-${presetArg.replace(/^(api-|web-|fullstack-)/, "")}`;
     const overrides: Partial<ProjectOptions> = {
       projectName: normalizePackageName(name),
@@ -156,7 +159,7 @@ Options:
       ...(isExperimental ? { experimental: true } : {}),
       deploymentTarget: getFlagValue("--deploy"),
       learn: isLearnMode,
-      ...(ciTarget ? { ciTarget } : {}),
+      ...(ciFlag ? { ciTarget: ciFlag } : {}),
     };
     if (getFlagValue("--db")) overrides.dbTarget = getFlagValue("--db") as DbTarget;
     if (getFlagValue("--auth")) overrides.authTarget = getFlagValue("--auth") as AuthTarget;
@@ -203,7 +206,6 @@ Options:
     const frontendFramework = getFlagValue("--frontend") as Framework;
     const backendFramework = getFlagValue("--backend") as Framework;
     const deploymentTarget = getFlagValue("--deploy");
-    const ciTarget = parseCiFlag();
 
     return {
       framework: (["express", "laravel", "nextjs", "react", "vue", "hono", "elysia", "python", "go", "rust", "monorepo"].includes(frameworkRaw) || registry.getPluginForFramework(frameworkRaw)
@@ -225,7 +227,7 @@ Options:
       experimental: isExperimental,
       deploymentTarget,
       learn: isLearnMode,
-      ...(ciTarget ? { ciTarget } : {}),
+      ...(ciFlag ? { ciTarget: ciFlag } : {}),
     };
   }
 
@@ -316,7 +318,7 @@ Options:
       isLearnSelected = scaffoldingMode === "learn";
     }
 
-    let ciTarget = parseCiFlag();
+    let ciTarget = ciFlag;
     if (!ciTarget) {
       const includeCi = await confirm({
         message: "Add a GitHub Actions CI workflow (.github/workflows/ci.yml)?",
@@ -560,7 +562,7 @@ Options:
     isLearnSelected = scaffoldingMode === "learn";
   }
 
-  let ciTarget = parseCiFlag();
+  let ciTarget = ciFlag;
   if (!ciTarget) {
     const includeCi = await confirm({
       message: "Add a GitHub Actions CI workflow (.github/workflows/ci.yml)?",

@@ -1,12 +1,13 @@
-from typing import Any
+from typing import Annotated, Any
+
 from fastapi import APIRouter, Depends, HTTPException, status
-from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
+from starlette.concurrency import run_in_threadpool
 
 from app.api.deps import get_db
-from app.core.security import get_password_hash, verify_password, create_access_token
+from app.core.security import create_access_token, get_password_hash, verify_password
 from app.models.user import User, UserCreate, UserRead
 
 router = APIRouter()
@@ -24,7 +25,7 @@ class LoginRequest(BaseModel):
     password: str
 
 @router.post("/register", response_model=AuthResponse)
-async def register(user_in: UserCreate, session: AsyncSession = Depends(get_db)) -> Any:
+async def register(user_in: UserCreate, session: Annotated[AsyncSession, Depends(get_db)]) -> Any:
     """
     Register a new user.
     """
@@ -55,7 +56,7 @@ async def register(user_in: UserCreate, session: AsyncSession = Depends(get_db))
 
 
 @router.post("/login", response_model=AuthResponse)
-async def login(login_data: LoginRequest, session: AsyncSession = Depends(get_db)) -> Any:
+async def login(login_data: LoginRequest, session: Annotated[AsyncSession, Depends(get_db)]) -> Any:
     """
     Login a user.
     """

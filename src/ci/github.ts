@@ -178,6 +178,7 @@ function renderGoJob(
     ? `\n  defaults:\n    run:\n      working-directory: ${workingDir}`
     : "";
   const goModPath = workingDir ? `${workingDir}/go.mod` : "go.mod";
+  const goSumPath = workingDir ? `${workingDir}/go.sum` : "go.sum";
 
   return `${jobName}:
   name: ${displayName}
@@ -190,6 +191,14 @@ function renderGoJob(
       uses: actions/setup-go@v5
       with:
         go-version-file: ${goModPath}
+        cache: \${{ hashFiles('${goSumPath}') != '' }}
+        cache-dependency-path: ${goSumPath}
+
+    - name: Initialize Go module checksums
+      run: |
+        if [ ! -f go.sum ]; then
+          go mod tidy
+        fi
 
     - name: Run go vet
       run: go vet ./...
@@ -236,6 +245,8 @@ function renderPythonJob(
       run: ruff check .
 
     - name: Run tests
+      env:
+        DATABASE_URL: "postgresql://postgres:postgres@localhost:5432/ci_test"
       run: |
         if [ -d tests ]; then
           pytest
@@ -252,6 +263,7 @@ function renderLaravelJob(
   const defaultsBlock = workingDir
     ? `\n  defaults:\n    run:\n      working-directory: ${workingDir}`
     : "";
+  const phpVersionPath = workingDir ? `${workingDir}/.php-version` : ".php-version";
 
   return `${jobName}:
   name: ${displayName}
@@ -263,8 +275,8 @@ function renderLaravelJob(
     - name: Setup PHP
       uses: shivammathur/setup-php@v2
       with:
-        php-version: "8.3"
-        extensions: pdo_pgsql, pgsql, mbstring, xml
+        php-version-file: ${phpVersionPath}
+        extensions: pdo_pgsql, pgsql, pdo_sqlite, mbstring, xml
         tools: composer:v2
 
     - name: Install Composer dependencies

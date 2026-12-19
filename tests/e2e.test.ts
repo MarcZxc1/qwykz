@@ -63,11 +63,18 @@ externalBootstrapTest("E2E: Laravel with Docker Postgres", async () => {
   const cwd = join(process.cwd(), projectName);
 
   try {
-    await run(`bun run src/index.ts -y --name ${projectName} --framework laravel --db docker`, process.cwd());
+    await run(`bun run src/index.ts -y --name ${projectName} --framework laravel --db docker --ci github`, process.cwd());
     expect(await Bun.file(join(cwd, "artisan")).exists()).toBe(true);
     expect(await Bun.file(join(cwd, "routes/api.php")).exists()).toBe(true);
     expect(await Bun.file(join(cwd, "app/Http/Controllers/Api/AuthController.php")).exists()).toBe(true);
     expect(await Bun.file(join(cwd, "docker-compose.yml")).exists()).toBe(true);
+    const phpVersion = (await Bun.file(join(cwd, ".php-version")).text()).trim();
+    expect(phpVersion).toMatch(/^\d+\.\d+$/);
+    const composer = Bun.spawnSync(["composer", "show", "--platform", "--format=json"], { cwd });
+    expect(composer.exitCode).toBe(0);
+    const { platform } = JSON.parse(composer.stdout.toString());
+    expect(platform.find((entry: { name: string }) => entry.name === "php").version).toStartWith(`${phpVersion}.`);
+    expect(await Bun.file(join(cwd, ".gitignore")).text()).toContain("/vendor");
   } finally {
     await rm(projectName, { recursive: true, force: true }).catch(() => {});
   }

@@ -1,11 +1,11 @@
+from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
+
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.ext.asyncio.session import AsyncSession
 from sqlalchemy.orm import sessionmaker
 from sqlmodel import SQLModel
 
 from app.core.config import settings
-
-from urllib.parse import urlparse, urlencode, parse_qsl, urlunparse
 
 db_url = settings.DATABASE_URL
 if db_url.startswith("postgresql://"):
