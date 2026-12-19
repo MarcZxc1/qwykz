@@ -44,6 +44,27 @@ export function generateLearnGuide(
               : "bun run db:push";
 
   const healthPort = options.framework === "rust" || options.framework === "go" ? "8080" : "3000";
+  const adminCommand = options.framework === "monorepo"
+    ? options.backendFramework === "python"
+      ? "cd backend && python scripts/promote_admin.py <email>"
+      : options.backendFramework === "go"
+        ? "cd backend && go run ./cmd/promote-admin <email>"
+        : options.backendFramework === "rust"
+          ? "cd backend && cargo run --bin promote_admin -- <email>"
+          : options.backendFramework === "laravel"
+            ? "cd backend && php artisan qwykz:promote-admin <email>"
+            : "cd backend && bun run admin:promote <email>"
+    : options.framework === "python"
+      ? "python scripts/promote_admin.py <email>"
+      : options.framework === "go"
+        ? "go run ./cmd/promote-admin <email>"
+        : options.framework === "rust"
+          ? "cargo run --bin promote_admin -- <email>"
+          : options.framework === "laravel"
+            ? "php artisan qwykz:promote-admin <email>"
+            : options.framework === "react" || options.framework === "vue"
+              ? "Configure VITE_API_URL to an API that implements the qwykz admin endpoints."
+              : "bun run admin:promote <email>";
 
   const keyFilesRows = profile.keyFiles
     .map((kf) => `| \`${kf.path}\` | ${kf.role} |`)
@@ -144,6 +165,7 @@ ${frameworkMethodsList}
 
 ${profile.ormMethods && profile.ormMethods.length > 0 ? `### Database & ORM Methods\n\n${ormMethodsList}\n` : ""}
 ${profile.authMethods && profile.authMethods.length > 0 ? `### Authentication & Security Methods\n\n${authMethodsList}\n` : ""}
+${options.adminModule ? `## Admin Module\n\nThe optional Admin module exposes role-protected user management endpoints. Promote an existing account from a trusted terminal before opening the dashboard:\n\n\`\`\`bash\n${adminCommand}\n\`\`\`\n\nNever grant administrator access from an unauthenticated registration request. The generated backend re-checks the current database role for every admin request.\n` : ""}
 
 ---
 

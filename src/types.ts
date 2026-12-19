@@ -42,6 +42,8 @@ export interface ProjectOptions {
   learn?: boolean;
   // CI/CD workflow scaffolding
   ciTarget?: CiTarget;
+  // Opt-in functional Admin module with role-protected endpoints and UI
+  adminModule?: boolean;
 }
 
 /** A record of a single file that will be generated. */
@@ -91,6 +93,7 @@ export interface ScaffoldManifest {
     extraPackages: string[];
     learn?: boolean;
     ciTarget?: CiTarget;
+    adminModule?: boolean;
   };
   packages: {
     dependencies: Record<string, string>;
@@ -121,6 +124,7 @@ export interface ScaffoldManifest {
     deploymentTarget?: string;
     learn?: boolean;
     ciTarget?: CiTarget;
+    adminModule?: boolean;
   };
   createdAt: string;
 }

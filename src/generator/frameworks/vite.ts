@@ -44,20 +44,20 @@ export async function generateReactProject(options: ProjectOptions, rootDir = pr
 
   if (options.authTarget === "clerk") {
     let clerkProvider = await readTemplate("react/clerk-provider.tsx.stub");
-    if (!options.backendFramework) clerkProvider = stripBackendStatus(clerkProvider);
+    if (!options.backendFramework && !options.adminModule) clerkProvider = stripBackendStatus(clerkProvider);
     await Bun.write(join(targetDir, "src", "App.tsx"), clerkProvider);
   } else if (options.authTarget === "supabase") {
     const supabaseTs = await readTemplate("react/supabase.ts.stub");
     const authContextTsx = await readTemplate("react/AuthContext.tsx.stub");
     let appTsx = await readTemplate("react/App.tsx.stub");
-    if (!options.backendFramework) appTsx = stripBackendStatus(appTsx);
+    if (!options.backendFramework && !options.adminModule) appTsx = stripBackendStatus(appTsx);
     await Bun.write(join(targetDir, "src", "lib", "supabase.ts"), supabaseTs);
     await Bun.write(join(targetDir, "src", "lib", "AuthContext.tsx"), authContextTsx);
     await Bun.write(join(targetDir, "src", "App.tsx"), appTsx);
   } else {
     // Local Auth App.tsx
     let localAppTsx = await readTemplate("react/App.local.tsx.stub");
-    if (!options.backendFramework) localAppTsx = stripBackendStatus(localAppTsx);
+    if (!options.backendFramework && !options.adminModule) localAppTsx = stripBackendStatus(localAppTsx);
     await Bun.write(join(targetDir, "src", "App.tsx"), localAppTsx);
   }
 
@@ -94,7 +94,7 @@ export async function generateVueProject(options: ProjectOptions, rootDir = proc
   if (options.authTarget === "clerk") {
     const clerkPlugin = await readTemplate("vue/clerk-plugin.ts.stub");
     let appVue = await readTemplate("vue/App.clerk.vue.stub");
-    if (!options.backendFramework) appVue = stripBackendStatus(appVue);
+    if (!options.backendFramework && !options.adminModule) appVue = stripBackendStatus(appVue);
     await Bun.write(join(targetDir, "src", "lib", "clerk.ts"), clerkPlugin);
     await Bun.write(join(targetDir, "src", "App.vue"), appVue);
     await Bun.write(join(targetDir, "src", "main.ts"), `import { createApp } from 'vue'
@@ -109,13 +109,13 @@ app.mount('#app')`);
     const supabaseTs = await readTemplate("vue/supabase.ts.stub");
     const authTs = await readTemplate("vue/auth.ts.stub");
     let appVue = await readTemplate("vue/App.vue.stub");
-    if (!options.backendFramework) appVue = stripBackendStatus(appVue);
+    if (!options.backendFramework && !options.adminModule) appVue = stripBackendStatus(appVue);
     await Bun.write(join(targetDir, "src", "lib", "supabase.ts"), supabaseTs);
     await Bun.write(join(targetDir, "src", "lib", "auth.ts"), authTs);
     await Bun.write(join(targetDir, "src", "App.vue"), appVue);
   } else {
     let localAppVue = await readTemplate("vue/App.local.vue.stub");
-    if (!options.backendFramework) localAppVue = stripBackendStatus(localAppVue);
+    if (!options.backendFramework && !options.adminModule) localAppVue = stripBackendStatus(localAppVue);
     await Bun.write(join(targetDir, "src", "App.vue"), localAppVue);
   }
 

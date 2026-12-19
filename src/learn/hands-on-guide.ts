@@ -77,7 +77,7 @@ ${m.verificationCommand}
 - **Framework** : ${profile.name} (\`${options.framework}\`)
 - **Database**  : ${options.dbTarget}
 - **Auth**      : ${options.authTarget}
-- **Caching**   : ${options.cachingTarget}
+${options.adminModule ? "- **Admin**     : enabled (bootstrap an administrator with the generated promotion command)\n" : ""}- **Caching**   : ${options.cachingTarget}
 - **Entry File**: \`${profile.entryPoint}\`
 
 ---

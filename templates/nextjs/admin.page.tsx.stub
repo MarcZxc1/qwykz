@@ -1,0 +1,107 @@
+"use client";
+
+import { useEffect, useState } from "react";
+
+interface AdminUser {
+  id: string;
+  email: string;
+  name?: string | null;
+  role: "USER" | "ADMIN";
+  createdAt: string;
+}
+
+export default function AdminPage() {
+  const [token, setToken] = useState<string | null>(null);
+  const [users, setUsers] = useState<AdminUser[]>([]);
+  const [total, setTotal] = useState(0);
+  const [admins, setAdmins] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  const errorMessage = (cause: unknown) =>
+    cause instanceof Error ? cause.message : "Admin request failed.";
+
+  const loadData = async (accessToken: string) => {
+    setError(null);
+    const headers = { Authorization: `Bearer ${accessToken}` };
+    const [statsResponse, usersResponse] = await Promise.all([
+      fetch("/api/admin/stats", { headers }),
+      fetch("/api/admin/users", { headers }),
+    ]);
+    if (!statsResponse.ok || !usersResponse.ok) {
+      const response = !statsResponse.ok ? statsResponse : usersResponse;
+      throw new Error(response.status === 403 ? "Administrator access is required." : `Admin request failed (${response.status}).`);
+    }
+    const [stats, result] = await Promise.all([statsResponse.json(), usersResponse.json()]);
+    setTotal(stats.users.total);
+    setAdmins(stats.users.admin);
+    setUsers(result.users);
+  };
+
+  useEffect(() => {
+    const accessToken = localStorage.getItem("token");
+    setToken(accessToken);
+    if (!accessToken) {
+      setLoading(false);
+      setError("Sign in before opening the admin dashboard.");
+      return;
+    }
+    loadData(accessToken).catch((cause) => setError(cause instanceof Error ? cause.message : "Could not load admin data."))
+      .finally(() => setLoading(false));
+  }, []);
+
+  const changeRole = async (user: AdminUser) => {
+    if (!token) return;
+    const response = await fetch(`/api/admin/users/${encodeURIComponent(user.id)}/role`, {
+      method: "PATCH",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ role: user.role === "ADMIN" ? "USER" : "ADMIN" }),
+    });
+    if (!response.ok) throw new Error(`Could not update role (${response.status}).`);
+    await loadData(token);
+  };
+
+  const removeUser = async (user: AdminUser) => {
+    if (!token || !window.confirm(`Delete ${user.email}? This cannot be undone.`)) return;
+    const response = await fetch(`/api/admin/users/${encodeURIComponent(user.id)}`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!response.ok) throw new Error(`Could not delete user (${response.status}).`);
+    await loadData(token);
+  };
+
+  return (
+    <main className="mx-auto max-w-6xl space-y-6 p-8">
+      <header className="flex items-center justify-between">
+        <div><h1 className="text-3xl font-bold">Admin dashboard</h1><p className="text-gray-600">Manage users and administrator access.</p></div>
+        <a href="/" className="rounded bg-white px-4 py-2 shadow-sm">Back</a>
+      </header>
+      {error && <p role="alert" className="rounded bg-red-50 p-4 text-red-700">{error}</p>}
+      {loading ? <p>Loading admin data...</p> : !error && (
+        <>
+          <section className="grid gap-4 sm:grid-cols-2">
+            <article className="rounded-xl bg-white p-6 shadow-sm"><h2>Total users</h2><p className="text-3xl font-bold">{total}</p></article>
+            <article className="rounded-xl bg-white p-6 shadow-sm"><h2>Administrators</h2><p className="text-3xl font-bold">{admins}</p></article>
+          </section>
+          <section className="overflow-x-auto rounded-xl bg-white shadow-sm">
+            <table className="min-w-full divide-y divide-gray-200">
+              <thead className="bg-gray-50 text-left text-xs uppercase text-gray-500"><tr><th className="px-5 py-3">User</th><th className="px-5 py-3">Role</th><th className="px-5 py-3">Joined</th><th className="px-5 py-3">Actions</th></tr></thead>
+              <tbody className="divide-y divide-gray-100">{users.map((user) => (
+                <tr key={user.id}>
+                  <td className="px-5 py-3">{user.name || user.email}<div className="text-sm text-gray-500">{user.email}</div></td>
+                  <td className="px-5 py-3">{user.role}</td>
+                  <td className="px-5 py-3">{new Date(user.createdAt).toLocaleDateString()}</td>
+                  <td className="space-x-2 px-5 py-3">
+                    <button className="rounded bg-blue-50 px-3 py-1 text-blue-700" onClick={() => void changeRole(user).catch((cause: unknown) => setError(errorMessage(cause)))}>{user.role === "ADMIN" ? "Demote" : "Promote"}</button>
+                    <button className="rounded bg-red-50 px-3 py-1 text-red-700" onClick={() => void removeUser(user).catch((cause: unknown) => setError(errorMessage(cause)))}>Delete</button>
+                  </td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </section>
+        </>
+      )}
+    </main>
+  );
+}

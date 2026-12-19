@@ -6,6 +6,8 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/golang-jwt/jwt/v5"
+	"gorm.io/gorm"
+	"qwykz-app/internal/database"
 	"qwykz-app/internal/models"
 )
 
@@ -61,6 +63,24 @@ func RequireRole(allowedRoles ...models.Role) fiber.Handler {
 
 		if !hasRole {
 			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "Insufficient permissions"})
+		}
+
+		for _, role := range allowedRoles {
+			if role != models.RoleAdmin {
+				continue
+			}
+			var user models.User
+			err := database.DB.Select("role").First(&user, "id = ?", claims["userId"]).Error
+			if err == gorm.ErrRecordNotFound {
+				return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "Admin role required"})
+			}
+			if err != nil {
+				return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Could not verify administrator role"})
+			}
+			if user.Role != models.RoleAdmin {
+				return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "Admin role required"})
+			}
+			break
 		}
 
 		// Store user ID in locals for further use

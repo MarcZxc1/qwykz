@@ -3,7 +3,7 @@ import uuid
 from datetime import datetime
 from enum import Enum
 
-from pydantic import field_validator
+from pydantic import ConfigDict, field_validator
 from sqlmodel import Field, SQLModel
 
 
@@ -28,7 +28,11 @@ class User(UserBase, table=True):
     updated_at: datetime = Field(default_factory=datetime.utcnow)
 
 
-class UserCreate(UserBase):
+class UserCreate(SQLModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: str
+    name: str
     password: str = Field(min_length=8, max_length=128)
 
     @field_validator("email")

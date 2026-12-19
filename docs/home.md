@@ -10,6 +10,7 @@ Welcome to the `qwykz` documentation wiki!
 2. [Capability Matrix](capability-matrix.md)
 3. [Curated Stack Presets](presets.md)
 4. [Educational Scaffolding & Learn Mode](learn-mode.md)
+5. [Opt-in Admin Module](admin-module.md)
 5. [The Template Engine](template-engine.md)
 6. [Dependency Resolution](dependency-resolution.md)
 7. [Docker Resource & Storage Lifecycle](docker.md)

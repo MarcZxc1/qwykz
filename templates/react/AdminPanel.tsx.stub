@@ -1,0 +1,143 @@
+import { useEffect, useState } from "react";
+
+interface AdminUser {
+  id: string;
+  email: string;
+  name?: string | null;
+  role: "USER" | "ADMIN";
+  createdAt?: string;
+  created_at?: string;
+}
+
+interface AdminPanelProps {
+  token: string;
+  currentUserId?: string;
+  onBack: () => void;
+}
+
+export default function AdminPanel({ token, currentUserId, onBack }: AdminPanelProps) {
+  const [users, setUsers] = useState<AdminUser[]>([]);
+  const [totalUsers, setTotalUsers] = useState(0);
+  const [adminCount, setAdminCount] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [pendingId, setPendingId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const apiUrl = `${import.meta.env.VITE_API_URL.replace(/\/?$/, "/")}api/admin`;
+
+  async function loadData() {
+    setLoading(true);
+    setError(null);
+    try {
+      const headers = { Authorization: `Bearer ${token}` };
+      const [statsResponse, usersResponse] = await Promise.all([
+        fetch(`${apiUrl}/stats`, { headers }),
+        fetch(`${apiUrl}/users`, { headers }),
+      ]);
+      if (!statsResponse.ok || !usersResponse.ok) {
+        const response = !statsResponse.ok ? statsResponse : usersResponse;
+        throw new Error(response.status === 403 ? "Administrator access is required." : `Admin request failed (${response.status}).`);
+      }
+      const [stats, result] = await Promise.all([statsResponse.json(), usersResponse.json()]);
+      setTotalUsers(stats.users.total);
+      setAdminCount(stats.users.admin);
+      setUsers(result.users);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not load admin data.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void loadData();
+  }, [token]);
+
+  async function updateRole(user: AdminUser) {
+    const role = user.role === "ADMIN" ? "USER" : "ADMIN";
+    setPendingId(user.id);
+    setError(null);
+    try {
+      const response = await fetch(`${apiUrl}/users/${encodeURIComponent(user.id)}/role`, {
+        method: "PATCH",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ role }),
+      });
+      if (!response.ok) throw new Error(`Could not update role (${response.status}).`);
+      await loadData();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not update user role.");
+    } finally {
+      setPendingId(null);
+    }
+  }
+
+  async function deleteUser(user: AdminUser) {
+    if (!window.confirm(`Delete ${user.email}? This cannot be undone.`)) return;
+    setPendingId(user.id);
+    setError(null);
+    try {
+      const response = await fetch(`${apiUrl}/users/${encodeURIComponent(user.id)}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!response.ok) throw new Error(`Could not delete user (${response.status}).`);
+      await loadData();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not delete user.");
+    } finally {
+      setPendingId(null);
+    }
+  }
+
+  return (
+    <main className="min-h-screen bg-gray-50 p-6 text-gray-900">
+      <div className="mx-auto max-w-6xl space-y-6">
+        <header className="flex items-center justify-between">
+          <div>
+            <h1 className="text-3xl font-bold">Admin dashboard</h1>
+            <p className="mt-1 text-gray-600">Manage users and administrator access.</p>
+          </div>
+          <button onClick={onBack} className="rounded-md bg-white px-4 py-2 shadow-sm">Back</button>
+        </header>
+        {error && <p role="alert" className="rounded-md bg-red-50 p-4 text-red-700">{error}</p>}
+        {loading ? <p>Loading admin data...</p> : (
+          <>
+            <section className="grid gap-4 sm:grid-cols-2">
+              <article className="rounded-xl bg-white p-6 shadow-sm">
+                <h2 className="text-sm font-medium text-gray-600">Total users</h2>
+                <p className="mt-2 text-3xl font-bold">{totalUsers}</p>
+              </article>
+              <article className="rounded-xl bg-white p-6 shadow-sm">
+                <h2 className="text-sm font-medium text-gray-600">Administrators</h2>
+                <p className="mt-2 text-3xl font-bold">{adminCount}</p>
+              </article>
+            </section>
+            <section className="overflow-x-auto rounded-xl bg-white shadow-sm">
+              <table className="min-w-full divide-y divide-gray-200">
+                <thead className="bg-gray-50 text-left text-xs uppercase text-gray-500">
+                  <tr><th className="px-5 py-3">User</th><th className="px-5 py-3">Role</th><th className="px-5 py-3">Joined</th><th className="px-5 py-3">Actions</th></tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100">
+                  {users.map((user) => (
+                    <tr key={user.id}>
+                      <td className="px-5 py-3">{user.name || user.email}<div className="text-sm text-gray-500">{user.email}</div></td>
+                      <td className="px-5 py-3">{user.role}</td>
+                      <td className="px-5 py-3">{user.createdAt || user.created_at ? new Date(user.createdAt || user.created_at!).toLocaleDateString() : "—"}</td>
+                      <td className="space-x-2 px-5 py-3">
+                        <button disabled={pendingId === user.id || user.id === currentUserId} onClick={() => void updateRole(user)} className="rounded bg-blue-50 px-3 py-1 text-blue-700 disabled:opacity-50">
+                          {user.role === "ADMIN" ? "Demote" : "Promote"}
+                        </button>
+                        <button disabled={pendingId === user.id || user.id === currentUserId} onClick={() => void deleteUser(user)} className="rounded bg-red-50 px-3 py-1 text-red-700 disabled:opacity-50">Delete</button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </section>
+          </>
+        )}
+      </div>
+    </main>
+  );
+}

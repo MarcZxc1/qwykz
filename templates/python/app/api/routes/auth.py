@@ -42,7 +42,6 @@ async def register(user_in: UserCreate, session: Annotated[AsyncSession, Depends
         email=user_in.email,
         name=user_in.name,
         password=hashed_pw,
-        role=user_in.role
     )
     session.add(user)
     await session.commit()

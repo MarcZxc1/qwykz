@@ -1,0 +1,12 @@
+
+\Illuminate\Support\Facades\Artisan::command('qwykz:promote-admin {email}', function (string $email) {
+    $user = \App\Models\User::where('email', strtolower(trim($email)))->first();
+    if (!$user) {
+        $this->error('No user found with that email');
+        return 1;
+    }
+
+    $user->role = 'ADMIN';
+    $user->save();
+    $this->info('Administrator access granted');
+})->purpose('Promote an existing user to administrator');

@@ -6,9 +6,14 @@ import { buildScaffoldPlan, writePlan } from "../src/generator";
 import type { ProjectOptions } from "../src/types";
 
 const enabled = process.env.QWYKZ_RUN_GENERATED_BUILDS === "1";
+const buildAdmin = process.env.QWYKZ_BUILD_ADMIN === "1";
+const adminAuthTarget = process.env.QWYKZ_BUILD_ADMIN_AUTH;
 const filter = process.env.QWYKZ_BUILD_FILTER;
 const frameworks = ["express", "hono", "elysia", "react", "vue", "nextjs", "monorepo"];
 if (enabled && filter && !frameworks.includes(filter)) throw new Error(`Unknown build filter: ${filter}`);
+if (adminAuthTarget && !["local", "supabase", "clerk"].includes(adminAuthTarget)) {
+  throw new Error(`Unknown Admin build auth target: ${adminAuthTarget}`);
+}
 
 async function run(cmd: string[], cwd: string) {
   const child = Bun.spawn({
@@ -37,7 +42,10 @@ async function run(cmd: string[], cwd: string) {
 }
 
 for (const framework of frameworks) {
-  for (const authTarget of ["local", "supabase", "clerk"] as const) {
+  const authTargets = buildAdmin
+    ? [(adminAuthTarget ?? "local") as "local" | "supabase" | "clerk"]
+    : ["local", "supabase", "clerk"] as const;
+  for (const authTarget of authTargets) {
     if (framework === "monorepo" && authTarget !== "local") continue;
     const runner = enabled && (!filter || filter === framework) ? test : test.skip;
     runner(`generated build: ${framework} with ${authTarget} auth installs, typechecks, and builds`, async () => {
@@ -47,6 +55,7 @@ for (const framework of frameworks) {
           projectName: "build-check", framework, authTarget,
           dbTarget: "local", cachingTarget: "none",
           extraPackages: ["cors", "helmet", "zod"],
+          ...(buildAdmin ? { adminModule: true } : {}),
           ...(framework === "monorepo" ? { frontendFramework: "react", backendFramework: "hono" } : {}),
         };
         await writePlan(await buildScaffoldPlan(options), root);
@@ -89,6 +98,61 @@ for (const framework of frameworks) {
               const response = await app.handle(new Request("http://localhost/api/users/", { headers: { authorization: "Bearer " + token } }));
               expect(response.status).toBe(status);
             }` : ""}
+          `], project);
+        }
+        if (buildAdmin && authTarget === "local" && ["express", "hono", "elysia"].includes(framework)) {
+          await run(["bun", "-e", `
+            import { mock, expect } from "bun:test";
+            mock.module("./src/lib/prisma.ts", () => ({
+              prisma: { user: {
+                findUnique: async ({ where }) => ({ role: where.id === "admin" ? "ADMIN" : "USER" }),
+                count: async () => 1,
+                findMany: async () => [],
+              } }
+            }));
+            const { sign } = await import("jsonwebtoken");
+            const secret = process.env.JWT_SECRET;
+            const regularToken = sign({ sub: "regular", role: "USER" }, secret);
+            const adminToken = sign({ sub: "admin", role: "ADMIN" }, secret);
+            ${framework === "express" ? `
+              const express = (await import("express")).default;
+              const { adminRouter } = await import("./src/routes/admin.routes.ts");
+              const { errorHandler } = await import("./src/middlewares/error.middleware.ts");
+              const app = express();
+              app.use(express.json());
+              app.use("/api/admin", adminRouter);
+              app.use(errorHandler);
+              const server = app.listen(0);
+              const { port } = server.address();
+              const request = (token) => fetch("http://127.0.0.1:" + port + "/api/admin/stats", {
+                headers: token ? { authorization: "Bearer " + token } : {}
+              });
+              expect((await request(null)).status).toBe(401);
+              expect((await request("invalid")).status).toBe(401);
+              expect((await request(regularToken)).status).toBe(403);
+              expect((await request(adminToken)).status).toBe(200);
+              server.close();
+            ` : framework === "hono" ? `
+              const { Hono } = await import("hono");
+              const { adminRouter } = await import("./src/routes/admin.routes.ts");
+              const { errorHandler } = await import("./src/middlewares/error.middleware.ts");
+              const app = new Hono().onError(errorHandler).route("/api/admin", adminRouter);
+              const request = (token) => app.request("/api/admin/stats", { headers: token ? { authorization: "Bearer " + token } : {} });
+              expect((await request(null)).status).toBe(401);
+              expect((await request("invalid")).status).toBe(401);
+              expect((await request(regularToken)).status).toBe(403);
+              expect((await request(adminToken)).status).toBe(200);
+            ` : `
+              const { Elysia } = await import("elysia");
+              const { adminRouter } = await import("./src/routes/admin.routes.ts");
+              const { errorHandler } = await import("./src/middlewares/error.middleware.ts");
+              const app = new Elysia().onError(errorHandler).use(adminRouter);
+              const request = (token) => app.handle(new Request("http://localhost/api/admin/stats", { headers: token ? { authorization: "Bearer " + token } : {} }));
+              expect((await request(null)).status).toBe(401);
+              expect((await request("invalid")).status).toBe(401);
+              expect((await request(regularToken)).status).toBe(403);
+              expect((await request(adminToken)).status).toBe(200);
+            `}
           `], project);
         }
         if (["express", "hono", "elysia", "nextjs"].includes(framework) && authTarget === "local") {

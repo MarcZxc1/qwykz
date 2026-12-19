@@ -84,6 +84,9 @@ export const isExperimental = hasFlag("--experimental");
 /** Educational scaffolding / hands-on learning mode: --learn */
 export const isLearnMode = hasFlag("--learn");
 
+/** Opt-in admin module with role-protected endpoints: --admin */
+export const isAdminModule = hasFlag("--admin");
+
 function parseCiFlag(): CiTarget | undefined {
   const raw = getFlagValue("--ci");
   if (raw === undefined && !hasFlag("--ci")) return undefined;
@@ -126,6 +129,7 @@ Options:
   --list-presets             Display all available stack presets
   --ci <target>              Generate CI workflow (github, none)
   --learn                    Generate hands-on learning workspace with GUIDE.md
+  --admin                    Add admin module with role-protected management endpoints
   --dry-run                  Preview generated files without touching disk
   --show-diff                Show full file diffs in dry-run mode
   --strict                   Print package policy rationale for all added packages
@@ -159,6 +163,7 @@ Options:
       ...(isExperimental ? { experimental: true } : {}),
       deploymentTarget: getFlagValue("--deploy"),
       learn: isLearnMode,
+      adminModule: isAdminModule,
       ...(ciFlag ? { ciTarget: ciFlag } : {}),
     };
     if (getFlagValue("--db")) overrides.dbTarget = getFlagValue("--db") as DbTarget;
@@ -227,6 +232,7 @@ Options:
       experimental: isExperimental,
       deploymentTarget,
       learn: isLearnMode,
+      adminModule: isAdminModule,
       ...(ciFlag ? { ciTarget: ciFlag } : {}),
     };
   }
@@ -572,6 +578,17 @@ Options:
     ciTarget = includeCi ? "github" : "none";
   }
 
+  let includeAdmin = isAdminModule;
+  const supportsAdminModule = ["express", "hono", "elysia", "python", "go", "rust", "laravel", "react", "vue", "nextjs", "monorepo"].includes(framework as string);
+  if (!includeAdmin && supportsAdminModule) {
+    const shouldIncludeAdmin = await confirm({
+      message: "Include the functional Admin module (role-protected user management)?",
+      initialValue: false,
+    });
+    stopOnCancel(shouldIncludeAdmin);
+    includeAdmin = shouldIncludeAdmin;
+  }
+
   return {
     framework: framework as Framework,
     projectName: normalizePackageName(String(projectName)),
@@ -591,6 +608,7 @@ Options:
     deploymentTarget,
     learn: isLearnSelected,
     ...(ciTarget !== "none" ? { ciTarget } : {}),
+    ...(includeAdmin ? { adminModule: true } : {}),
   };
 }
 

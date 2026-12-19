@@ -523,6 +523,7 @@ export function generateContextPack(input: ProjectOptions | ScaffoldPlan): strin
     ...(isMonorepo && options.backendFramework ? [`- **Backend**  : ${options.backendFramework}`] : []),
     ...(options.deploymentTarget ? [`- **Deployment**: ${options.deploymentTarget}`] : []),
     ...(options.ciTarget && options.ciTarget !== "none" ? [`- **CI**        : ${options.ciTarget} (.github/workflows/ci.yml)`] : []),
+    ...(options.adminModule ? [`- **Admin**     : enabled (role-protected management endpoints)`] : []),
     ...(options.learn ? [`- **Mode**      : hands-on learning (--learn active: follow GUIDE.md)`] : []),
     ...(ctx.orm ? [`- **ORM**       : ${ctx.orm}`] : []),
     `- **Runtime**   : ${ctx.packageManager}`,
@@ -550,7 +551,8 @@ This is a frontend-only scaffold. Configure \`VITE_API_URL\` to call an external
 | GET | \`/api/health\` | Health check |
 | POST | \`/api/auth/register\` | Register through the configured auth implementation |
 | POST | \`/api/auth/login\` | Login through the configured auth implementation |
-| GET | \`/api/users\` | List users (authenticated) |`;
+| GET | \`/api/users\` | List users (authenticated) |
+${options.adminModule ? "| GET | `/api/admin/stats` | Admin overview metrics |\n| GET | `/api/admin/users` | Admin user listing |\n| PATCH | `/api/admin/users/:id/role` | Change a user's role |\n| DELETE | `/api/admin/users/:id` | Delete a user |" : ""}`;
 
   return `# AGENTS.md
 
