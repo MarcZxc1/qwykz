@@ -107,6 +107,17 @@ export async function buildScaffoldPlan(options: ProjectOptions): Promise<Scaffo
       }
     }
 
+    if (options.ciTarget === "github") {
+      const { GITHUB_CI_WORKFLOW_PATH, generateGitHubCiWorkflow } = await import("../ci");
+      const ciContent = generateGitHubCiWorkflow(options);
+      const ciIdx = plan.files.findIndex((f) => f.path === GITHUB_CI_WORKFLOW_PATH);
+      if (ciIdx >= 0 && plan.files[ciIdx]) {
+        plan.files[ciIdx].content = ciContent;
+      } else {
+        plan.files.push({ path: GITHUB_CI_WORKFLOW_PATH, content: ciContent });
+      }
+    }
+
     const { generateLearnGuide } = await import("../learn");
     const learnContent = generateLearnGuide(plan);
     const learnIdx = plan.files.findIndex((f) => f.path === "LEARN.md");

@@ -522,6 +522,7 @@ export function generateContextPack(input: ProjectOptions | ScaffoldPlan): strin
     ...(isMonorepo && options.frontendFramework ? [`- **Frontend** : ${options.frontendFramework}`] : []),
     ...(isMonorepo && options.backendFramework ? [`- **Backend**  : ${options.backendFramework}`] : []),
     ...(options.deploymentTarget ? [`- **Deployment**: ${options.deploymentTarget}`] : []),
+    ...(options.ciTarget && options.ciTarget !== "none" ? [`- **CI**        : ${options.ciTarget} (.github/workflows/ci.yml)`] : []),
     ...(options.learn ? [`- **Mode**      : hands-on learning (--learn active: follow GUIDE.md)`] : []),
     ...(ctx.orm ? [`- **ORM**       : ${ctx.orm}`] : []),
     `- **Runtime**   : ${ctx.packageManager}`,

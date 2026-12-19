@@ -482,6 +482,90 @@ describe("qwykz CLI integration", () => {
     expect(stdout).toContain("qwykz — Inspectable multi-stack project scaffolder");
     expect(stdout).toContain("--preset");
     expect(stdout).toContain("--list-presets");
+    expect(stdout).toContain("--ci");
+  });
+
+  test("generates .github/workflows/ci.yml via --ci github with --preset", async () => {
+    const projectName = "cli-ci-rust";
+
+    const proc = Bun.spawn({
+      cmd: [
+        "bun", "run", CLI_PATH,
+        "--preset", "rust",
+        "--name", projectName,
+        "--ci", "github",
+        "--record-prompts",
+      ],
+      cwd: testDir,
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...process.env, NO_COLOR: "1" },
+    });
+
+    expect(await proc.exited).toBe(0);
+
+    const projectDir = join(testDir, projectName);
+    const ciPath = join(projectDir, ".github/workflows/ci.yml");
+    expect(existsSync(ciPath)).toBe(true);
+
+    const ciContent = await Bun.file(ciPath).text();
+    expect(ciContent).toContain("cargo test");
+    expect(ciContent).toContain("cargo clippy --all-targets -- -D warnings");
+    expect(ciContent).toContain("cargo fmt --check");
+
+    const manifest = JSON.parse(await Bun.file(join(projectDir, ".qwykz-manifest.json")).text());
+    expect(manifest.scaffold.ciTarget).toBe("github");
+    expect(manifest.promptAnswers.ciTarget).toBe("github");
+  });
+
+  test("generates parallel monorepo workflow via --yes --ci=github", async () => {
+    const projectName = "cli-ci-mono";
+
+    const proc = Bun.spawn({
+      cmd: [
+        "bun", "run", CLI_PATH,
+        "--yes",
+        "--name", projectName,
+        "--framework", "monorepo",
+        "--frontend", "react",
+        "--backend", "go",
+        "--ci=github",
+      ],
+      cwd: testDir,
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...process.env, NO_COLOR: "1" },
+    });
+
+    expect(await proc.exited).toBe(0);
+
+    const ciPath = join(testDir, projectName, ".github/workflows/ci.yml");
+    expect(existsSync(ciPath)).toBe(true);
+
+    const ciContent = await Bun.file(ciPath).text();
+    expect(ciContent).toContain("working-directory: frontend");
+    expect(ciContent).toContain("working-directory: backend");
+    expect(ciContent).toContain("go test -v ./...");
+    expect(ciContent).toContain("go vet ./...");
+  });
+
+  test("rejects unknown --ci target with non-zero exit code", async () => {
+    const proc = Bun.spawn({
+      cmd: [
+        "bun", "run", CLI_PATH,
+        "--yes",
+        "--name", "invalid-ci-app",
+        "--ci", "jenkins",
+      ],
+      cwd: testDir,
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...process.env, NO_COLOR: "1" },
+    });
+
+    expect(await proc.exited).toBe(1);
+    const stderr = await new Response(proc.stderr).text();
+    expect(stderr).toContain("Unknown CI target");
   });
 });
 

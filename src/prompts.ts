@@ -14,6 +14,7 @@ import { registry } from "./plugins/registry";
 import type {
   AuthTarget,
   CachingTarget,
+  CiTarget,
   DbTarget,
   ExtraPackage,
   ProjectOptions,
@@ -83,6 +84,14 @@ export const isExperimental = hasFlag("--experimental");
 /** Educational scaffolding / hands-on learning mode: --learn */
 export const isLearnMode = hasFlag("--learn");
 
+function parseCiFlag(): CiTarget | undefined {
+  const raw = getFlagValue("--ci");
+  if (raw === undefined) return undefined;
+  if (raw === "github" || raw === "none") return raw;
+  console.error(pc.red(`Error: Unknown CI target "${raw}". Supported values: github, none.`));
+  process.exit(1);
+}
+
 // ---------------------------------------------------------------------------
 // Prompts
 // ---------------------------------------------------------------------------
@@ -112,6 +121,7 @@ Options:
   --backend <name>           Backend framework for monorepos (express, hono, elysia, python, go, rust, laravel)
   --preset <name>            Use a curated stack preset
   --list-presets             Display all available stack presets
+  --ci <target>              Generate CI workflow (github, none)
   --learn                    Generate hands-on learning workspace with GUIDE.md
   --dry-run                  Preview generated files without touching disk
   --show-diff                Show full file diffs in dry-run mode
@@ -135,6 +145,7 @@ Options:
   const presetArg = getFlagValue("--preset");
   if (presetArg) {
     const { resolvePresetOptions } = await import("./presets");
+    const ciTarget = parseCiFlag();
     const name = getFlagValue("--name") ?? `qwykz-${presetArg.replace(/^(api-|web-|fullstack-)/, "")}`;
     const overrides: Partial<ProjectOptions> = {
       projectName: normalizePackageName(name),
@@ -145,6 +156,7 @@ Options:
       ...(isExperimental ? { experimental: true } : {}),
       deploymentTarget: getFlagValue("--deploy"),
       learn: isLearnMode,
+      ...(ciTarget ? { ciTarget } : {}),
     };
     if (getFlagValue("--db")) overrides.dbTarget = getFlagValue("--db") as DbTarget;
     if (getFlagValue("--auth")) overrides.authTarget = getFlagValue("--auth") as AuthTarget;
@@ -191,6 +203,7 @@ Options:
     const frontendFramework = getFlagValue("--frontend") as Framework;
     const backendFramework = getFlagValue("--backend") as Framework;
     const deploymentTarget = getFlagValue("--deploy");
+    const ciTarget = parseCiFlag();
 
     return {
       framework: (["express", "laravel", "nextjs", "react", "vue", "hono", "elysia", "python", "go", "rust", "monorepo"].includes(frameworkRaw) || registry.getPluginForFramework(frameworkRaw)
@@ -212,6 +225,7 @@ Options:
       experimental: isExperimental,
       deploymentTarget,
       learn: isLearnMode,
+      ...(ciTarget ? { ciTarget } : {}),
     };
   }
 
@@ -302,6 +316,16 @@ Options:
       isLearnSelected = scaffoldingMode === "learn";
     }
 
+    let ciTarget = parseCiFlag();
+    if (!ciTarget) {
+      const includeCi = await confirm({
+        message: "Add a GitHub Actions CI workflow (.github/workflows/ci.yml)?",
+        initialValue: false,
+      });
+      stopOnCancel(includeCi);
+      ciTarget = includeCi ? "github" : "none";
+    }
+
     const resolved = resolvePresetOptions(selectedPreset, {
       projectName: normalizePackageName(projectName),
       dryRun: isDryRun,
@@ -311,6 +335,7 @@ Options:
       ...(isExperimental ? { experimental: true } : {}),
       deploymentTarget: getFlagValue("--deploy"),
       learn: isLearnSelected,
+      ...(ciTarget !== "none" ? { ciTarget } : {}),
     });
 
     if (resolved) return resolved;
@@ -535,6 +560,16 @@ Options:
     isLearnSelected = scaffoldingMode === "learn";
   }
 
+  let ciTarget = parseCiFlag();
+  if (!ciTarget) {
+    const includeCi = await confirm({
+      message: "Add a GitHub Actions CI workflow (.github/workflows/ci.yml)?",
+      initialValue: false,
+    });
+    stopOnCancel(includeCi);
+    ciTarget = includeCi ? "github" : "none";
+  }
+
   return {
     framework: framework as Framework,
     projectName: normalizePackageName(String(projectName)),
@@ -553,6 +588,7 @@ Options:
     experimental: isExperimental,
     deploymentTarget,
     learn: isLearnSelected,
+    ...(ciTarget !== "none" ? { ciTarget } : {}),
   };
 }
 

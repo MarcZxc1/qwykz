@@ -10,6 +10,8 @@ export type AuthTarget = "supabase" | "clerk" | "local" | (string & {});
 
 export type CachingTarget = "none" | "upstash" | "docker" | (string & {});
 
+export type CiTarget = "none" | "github";
+
 export type ExtraPackage = "cors" | "helmet" | "zod";
 
 export type PackageMap = Record<string, string>;
@@ -38,6 +40,8 @@ export interface ProjectOptions {
   deploymentTarget?: string;
   // Educational scaffolding & hands-on learning mode
   learn?: boolean;
+  // CI/CD workflow scaffolding
+  ciTarget?: CiTarget;
 }
 
 /** A record of a single file that will be generated. */
@@ -86,6 +90,7 @@ export interface ScaffoldManifest {
     backendFramework: string | null;
     extraPackages: string[];
     learn?: boolean;
+    ciTarget?: CiTarget;
   };
   packages: {
     dependencies: Record<string, string>;
@@ -115,6 +120,7 @@ export interface ScaffoldManifest {
     backendFramework?: string;
     deploymentTarget?: string;
     learn?: boolean;
+    ciTarget?: CiTarget;
   };
   createdAt: string;
 }

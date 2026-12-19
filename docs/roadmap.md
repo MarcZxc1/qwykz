@@ -292,12 +292,13 @@ Goal: generate a ready-to-run GitHub Actions CI workflow (`.github/workflows/ci.
 
 Scope:
 
-* Rust Axum: `cargo test`, `cargo clippy -- -D warnings`, `cargo fmt --check`.
-* Go Fiber: `go test -v ./...`, `go vet ./...`.
-* Python FastAPI: `pytest`, `ruff check`.
-* Node / Bun (Express, Hono, Elysia): `bun test`, `bun run build`.
-* Next.js / React / Vue: linting, typecheck, production build.
-* Fullstack monorepos: parallel matrix jobs for frontend build and backend tests.
+* Rust Axum: `cargo test`, `cargo clippy --all-targets -- -D warnings`, `cargo fmt --check`.
+* Go Fiber: `go test -v ./...`, `go vet ./...`, `go build ./...`.
+* Python FastAPI: `pytest`, `ruff check .`.
+* Node / Bun (Express, Hono, Elysia): `bun run db:generate`, `bun run typecheck`, `bun test`, `bun run build`.
+* Next.js / React / Vue: typecheck, test (where applicable), and production build.
+* Laravel: PHP + Composer setup and `php artisan test`.
+* Fullstack monorepos: parallel jobs for frontend build/typecheck and backend tests/lint/build.
 * Opt-in via `--ci github` flag, with prompt option in interactive mode.
 
 Why this matters:
@@ -305,7 +306,33 @@ Why this matters:
 * New projects immediately have active CI upon the first push to GitHub.
 * Enforces reproducible testing standards across all supported stacks.
 
-### 15. Production multi-stage Dockerfiles (`dockerfile: true`)
+Current status:
+
+* Completed. Implemented in `src/ci/github.ts`, wired through `--ci github` and interactive prompts, recorded in `.qwykz-manifest.json` and `AGENTS.md`, and covered with YAML validation, unit, and CLI integration tests in `tests/ci.test.ts` and `tests/cli.test.ts`.
+
+### 15. Opt-in functional Admin Page & Module (`--admin`)
+
+Goal: let users optionally scaffold a working, role-protected Admin module tailored to SPA, API/backend-only, and fullstack projects without forcing it on projects that do not need one.
+
+Scope:
+
+* **Strictly opt-in**: prompted interactively ("Include a functional Admin module?") and configurable via `--admin` CLI flag (default off).
+* **API / Backend-only** (Express, Hono, Elysia, FastAPI, Go Fiber, Rust Axum, Laravel):
+  * Role-based admin guard middleware (`ADMIN` role check; fails closed with `403 Forbidden` for non-admin users).
+  * Functional admin endpoints (e.g., `GET /api/admin/stats`, `GET /api/admin/users`, `PATCH /api/admin/users/:id/role`, `DELETE /api/admin/users/:id`).
+  * Safe default admin bootstrap / test coverage verifying both authorized admin and rejected standard-user access.
+* **SPA** (React / Vue):
+  * Functional `/admin` view with navigation toggle/route, role/auth guard, overview metrics cards, user table, and role/action controls wired to `VITE_API_URL` (and provider auth tokens when configured).
+* **Fullstack** (Next.js App Router & React/Vue + Backend monorepos):
+  * End-to-end functional `/admin` UI connected directly to the role-protected backend admin endpoints, with database-backed role enforcement.
+* Recorded in `.qwykz-manifest.json`, `AGENTS.md`, and `LEARN.md` when enabled.
+
+Why this matters:
+
+* Almost every real-world app eventually needs an operational admin surface for managing users, roles, and system metrics.
+* Keeping it opt-in preserves minimal scaffolds by default while delivering immediate working value across SPA, backend-only, and fullstack setups.
+
+### 16. Production multi-stage Dockerfiles (`dockerfile: true`)
 
 Goal: provide production-grade, multi-stage Dockerfiles across all supported frontend and backend stacks.
 
@@ -322,7 +349,7 @@ Why this matters:
 * Allows developers to deploy directly to container platforms (Fly.io, Render, Railway, AWS ECS, Kubernetes).
 * Eliminates boilerplate container setup.
 
-### 16. Interactive OpenAPI and Swagger documentation (`/docs`)
+### 17. Interactive OpenAPI and Swagger documentation (`/docs`)
 
 Goal: provide built-in interactive API documentation out-of-the-box for all backend API scaffolds.
 
@@ -340,7 +367,7 @@ Why this matters:
 * Developers can visually explore and test API routes without needing Postman or external HTTP clients.
 * Documents request/response contracts directly in the scaffold.
 
-### 17. Database seeding and fixtures (`db:seed`)
+### 18. Database seeding and fixtures (`db:seed`)
 
 Goal: provide deterministic database seed scripts for local databases and Docker setups.
 
@@ -356,7 +383,7 @@ Why this matters:
 * Scaffolded authentication can be exercised immediately with pre-seeded test credentials.
 * Eliminates manual database population after `bun dev` or `cargo run`.
 
-### 18. Post-scaffold resource generator (`qwykz add <resource>`)
+### 19. Post-scaffold resource generator (`qwykz add <resource>`)
 
 Goal: scaffold follow-up routes, controllers, services, and tests in an existing `qwykz` project.
 
@@ -384,12 +411,13 @@ Why this matters:
 10. Next.js App Router graduation to supported. *(Done)*
 11. Deterministic staging & deduplication. *(Done)*
 12. Educational scaffolding & `LEARN.md` / `GUIDE.md` guide. *(Done)*
-13. Scaffolded GitHub Actions CI/CD (`--ci github`). *(Next)*
-14. Production multi-stage Dockerfiles across all stacks.
-15. Interactive OpenAPI & Swagger docs (`/docs`).
-16. Database seeding & fixtures (`db:seed`).
-17. Post-scaffold resource generator (`qwykz add`).
-18. Managed fullstack auth Phases 2 through 4 (Go/Rust/Python JWT verification).
+13. Scaffolded GitHub Actions CI/CD (`--ci github`). *(Done)*
+14. Opt-in functional Admin Page & Module (`--admin`) for SPA, API/backend-only, and fullstack. *(Next)*
+15. Production multi-stage Dockerfiles across all stacks.
+16. Interactive OpenAPI & Swagger docs (`/docs`).
+17. Database seeding & fixtures (`db:seed`).
+18. Post-scaffold resource generator (`qwykz add`).
+19. Managed fullstack auth Phases 2 through 4 (Go/Rust/Python JWT verification).
 
 ## Notes For Contributors
 
