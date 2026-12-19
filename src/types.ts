@@ -132,4 +132,5 @@ export interface ProjectPackageJson {
   scripts: Record<string, string>;
   dependencies: PackageMap;
   devDependencies: PackageMap;
+  overrides?: PackageMap;
 }

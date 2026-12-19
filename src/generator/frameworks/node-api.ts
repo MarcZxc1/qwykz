@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createPackageJson } from "../../package-json";
+import { resolvePackageVersions } from "../../package-versions";
 import { readTemplate } from "../../template-engine";
 import type { ProjectOptions } from "../../types";
 import {
@@ -201,8 +202,9 @@ export async function generateHonoProject(options: ProjectOptions, rootDir = pro
     ...files.map(([path, content]) => writeFile(join(targetDir, path), content)),
     createPackageJson(options.projectName, options.dbTarget, options.extraPackages, options.cachingTarget, options.authTarget, "hono").then((pkg) => {
       // Override for Hono
-      pkg.dependencies.hono = "4.13.13";
-      pkg.dependencies["@hono/node-server"] = "2.1.5";
+      const honoVersions = resolvePackageVersions(["hono", "@hono/node-server"]);
+      pkg.dependencies.hono = honoVersions.hono!;
+      pkg.dependencies["@hono/node-server"] = honoVersions["@hono/node-server"]!;
       delete pkg.dependencies.cors;
       delete pkg.dependencies.helmet;
       delete pkg.devDependencies["@types/cors"];
@@ -283,9 +285,10 @@ export async function generateElysiaProject(options: ProjectOptions, rootDir = p
     ...files.map(([path, content]) => writeFile(join(targetDir, path), content)),
     createPackageJson(options.projectName, options.dbTarget, options.extraPackages, options.cachingTarget, options.authTarget, "elysia").then((pkg) => {
       // Override for Elysia
-      pkg.dependencies.elysia = "1.4.30";
-      if (options.extraPackages.includes("cors")) pkg.dependencies["@elysiajs/cors"] = "1.4.2";
-      if (options.extraPackages.includes("helmet")) pkg.dependencies["elysia-helmet"] = "3.1.0";
+      const elysiaVersions = resolvePackageVersions(["elysia", "@elysiajs/cors", "elysia-helmet"]);
+      pkg.dependencies.elysia = elysiaVersions.elysia!;
+      if (options.extraPackages.includes("cors")) pkg.dependencies["@elysiajs/cors"] = elysiaVersions["@elysiajs/cors"]!;
+      if (options.extraPackages.includes("helmet")) pkg.dependencies["elysia-helmet"] = elysiaVersions["elysia-helmet"]!;
       delete pkg.dependencies.cors;
       delete pkg.dependencies.helmet;
       delete pkg.devDependencies["@types/cors"];

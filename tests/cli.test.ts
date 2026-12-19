@@ -386,6 +386,41 @@ describe("qwykz CLI integration", () => {
     expect(pkgJson.dependencies["@prisma/client"]).toBe(prismaVersion);
     expect(pkgJson.devDependencies["@prisma/config"]).toBe(prismaVersion);
     expect(pkgJson.dependencies["@prisma/adapter-pg"]).toBe(prismaVersion);
+    expect(pkgJson.overrides?.effect).toBe("3.22.5");
+  });
+
+  test("pins transitive effect override on Next.js and Prisma monorepo roots", async () => {
+    const nextProc = Bun.spawn({
+      cmd: [
+        "bun", "run", CLI_PATH,
+        "--yes", "--name", "prisma-next-override",
+        "--framework", "nextjs",
+      ],
+      cwd: testDir,
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...process.env, NO_COLOR: "1" },
+    });
+    expect(await nextProc.exited).toBe(0);
+    const nextPkg = JSON.parse(await Bun.file(join(testDir, "prisma-next-override", "package.json")).text());
+    expect(nextPkg.overrides?.effect).toBe("3.22.5");
+
+    const monoProc = Bun.spawn({
+      cmd: [
+        "bun", "run", CLI_PATH,
+        "--yes", "--name", "prisma-mono-override",
+        "--framework", "monorepo",
+        "--frontend", "react",
+        "--backend", "hono",
+      ],
+      cwd: testDir,
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...process.env, NO_COLOR: "1" },
+    });
+    expect(await monoProc.exited).toBe(0);
+    const monoPkg = JSON.parse(await Bun.file(join(testDir, "prisma-mono-override", "package.json")).text());
+    expect(monoPkg.overrides?.effect).toBe("3.22.5");
   });
 
   test("generates a project directly via --preset flag", async () => {

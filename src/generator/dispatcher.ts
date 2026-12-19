@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { packageVersions } from "../package-versions";
+import { packageOverrides, packageVersions } from "../package-versions";
 import type { ProjectOptions } from "../types";
 import type { FrameworkGenerator } from "./contracts";
 import {
@@ -90,6 +90,7 @@ async function generateMonorepo(options: ProjectOptions, rootDir: string): Promi
     devDependencies: {
       concurrently: packageVersions.devDependencies.concurrently,
     },
+    ...(hasPrismaBackend ? { overrides: { ...packageOverrides } } : {}),
   };
 
   await Bun.write(join(targetDir, "package.json"), JSON.stringify(rootPackage, null, 2));
