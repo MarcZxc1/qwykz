@@ -18,7 +18,10 @@ pub struct RequireAuth(pub Claims);
 impl FromRequestParts<AppState> for RequireAuth {
     type Rejection = Response;
 
-    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
         let auth_header = parts
             .headers
             .get("Authorization")
@@ -55,10 +58,13 @@ pub struct RequireAdmin(pub Claims);
 impl FromRequestParts<AppState> for RequireAdmin {
     type Rejection = Response;
 
-    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
         let RequireAuth(claims) = RequireAuth::from_request_parts(parts, state).await?;
-        
-        if claims.role != Role::ADMIN {
+
+        if claims.role != Role::Admin {
             return Err((
                 StatusCode::FORBIDDEN,
                 Json(json!({"error": "Admin role required"})),

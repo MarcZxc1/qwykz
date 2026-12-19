@@ -107,6 +107,25 @@ export async function buildScaffoldPlan(options: ProjectOptions): Promise<Scaffo
       }
     }
 
+    if (options.ciTarget === "github") {
+      const { GITHUB_CI_WORKFLOW_PATH, generateGitHubCiWorkflow } = await import("../ci");
+      const ciContent = generateGitHubCiWorkflow(options);
+      const ciIdx = plan.files.findIndex((f) => f.path === GITHUB_CI_WORKFLOW_PATH);
+      if (ciIdx >= 0 && plan.files[ciIdx]) {
+        plan.files[ciIdx].content = ciContent;
+      } else {
+        plan.files.push({ path: GITHUB_CI_WORKFLOW_PATH, content: ciContent });
+      }
+
+      const envIgnoreRules = ".env\n.env.*\n!.env.example\n";
+      const gitignore = plan.files.find((file) => file.path === ".gitignore");
+      if (gitignore) {
+        gitignore.content = `${gitignore.content.trimEnd()}\n\n${envIgnoreRules}`;
+      } else {
+        plan.files.push({ path: ".gitignore", content: envIgnoreRules });
+      }
+    }
+
     const { generateLearnGuide } = await import("../learn");
     const learnContent = generateLearnGuide(plan);
     const learnIdx = plan.files.findIndex((f) => f.path === "LEARN.md");

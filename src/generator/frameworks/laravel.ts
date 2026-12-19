@@ -66,6 +66,23 @@ export async function generateLaravelProject(options: ProjectOptions, rootDir = 
   );
   await apiProc.exited;
 
+  if (options.ciTarget === "github") {
+    const platformInfo = Bun.spawnSync({
+      cmd: ["composer", "show", "--platform", "--format=json"],
+      cwd: targetDir,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    if (platformInfo.exitCode !== 0) {
+      throw new Error(`Could not read Composer's PHP platform: ${platformInfo.stderr.toString().trim()}`);
+    }
+    const { platform }: { platform: { name: string; version: string }[] } =
+      JSON.parse(platformInfo.stdout.toString());
+    const phpVersion = platform.find((entry) => entry.name === "php")?.version.match(/^\d+\.\d+/)?.[0];
+    if (!phpVersion) throw new Error("Composer did not report a PHP version for CI");
+    await writeFile(join(targetDir, ".php-version"), `${phpVersion}\n`);
+  }
+
   const apiRoutePath = join(targetDir, "routes/api.php");
   const stub = await readTemplate("laravel/routes/api.stub");
   const existing = await Bun.file(apiRoutePath).text();

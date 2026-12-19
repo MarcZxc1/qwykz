@@ -51,6 +51,7 @@ export function buildManifest(plan: ScaffoldPlan): ScaffoldManifest {
       backendFramework: options.backendFramework ?? null,
       extraPackages: options.extraPackages,
       ...(options.learn ? { learn: true } : {}),
+      ...(options.ciTarget && options.ciTarget !== "none" ? { ciTarget: options.ciTarget } : {}),
     },
     packages: {
       dependencies,
@@ -84,6 +85,7 @@ export function buildManifest(plan: ScaffoldPlan): ScaffoldManifest {
             backendFramework: options.backendFramework,
             deploymentTarget: options.deploymentTarget,
             ...(options.learn ? { learn: true } : {}),
+            ...(options.ciTarget && options.ciTarget !== "none" ? { ciTarget: options.ciTarget } : {}),
           },
         }
       : {}),

@@ -127,6 +127,7 @@ qwykz --yes \
 | :--- | :--- |
 | `--preset <name>` | Scaffold from a curated preset (`rust`, `go`, `python`, `elysia`, `react-rust`, `nextjs`, etc.) |
 | `--list-presets` | List all curated stack presets and exit |
+| `--ci <target>` | Generate a stack-tailored CI workflow (`github` writes `.github/workflows/ci.yml`, `none` skips) |
 | `--learn` | Generate clean project skeleton with zero finished boilerplate + feature milestone guide (`GUIDE.md`) |
 | `--yes`, `-y` | Skip prompts and accept defaults/flags |
 | `--name <string>` | Project directory name |

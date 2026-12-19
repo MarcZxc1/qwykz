@@ -212,7 +212,7 @@ describe("roadmap foundations", () => {
       dockerfile: false,
     };
     try {
-      expect(
+      await expect(
         buildScaffoldPlan({
           projectName: "exp-test",
           framework: "test-experimental",

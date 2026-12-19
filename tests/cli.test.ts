@@ -386,6 +386,41 @@ describe("qwykz CLI integration", () => {
     expect(pkgJson.dependencies["@prisma/client"]).toBe(prismaVersion);
     expect(pkgJson.devDependencies["@prisma/config"]).toBe(prismaVersion);
     expect(pkgJson.dependencies["@prisma/adapter-pg"]).toBe(prismaVersion);
+    expect(pkgJson.overrides?.effect).toBe("3.22.5");
+  });
+
+  test("pins transitive effect override on Next.js and Prisma monorepo roots", async () => {
+    const nextProc = Bun.spawn({
+      cmd: [
+        "bun", "run", CLI_PATH,
+        "--yes", "--name", "prisma-next-override",
+        "--framework", "nextjs",
+      ],
+      cwd: testDir,
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...process.env, NO_COLOR: "1" },
+    });
+    expect(await nextProc.exited).toBe(0);
+    const nextPkg = JSON.parse(await Bun.file(join(testDir, "prisma-next-override", "package.json")).text());
+    expect(nextPkg.overrides?.effect).toBe("3.22.5");
+
+    const monoProc = Bun.spawn({
+      cmd: [
+        "bun", "run", CLI_PATH,
+        "--yes", "--name", "prisma-mono-override",
+        "--framework", "monorepo",
+        "--frontend", "react",
+        "--backend", "hono",
+      ],
+      cwd: testDir,
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...process.env, NO_COLOR: "1" },
+    });
+    expect(await monoProc.exited).toBe(0);
+    const monoPkg = JSON.parse(await Bun.file(join(testDir, "prisma-mono-override", "package.json")).text());
+    expect(monoPkg.overrides?.effect).toBe("3.22.5");
   });
 
   test("generates a project directly via --preset flag", async () => {
@@ -482,6 +517,119 @@ describe("qwykz CLI integration", () => {
     expect(stdout).toContain("qwykz — Inspectable multi-stack project scaffolder");
     expect(stdout).toContain("--preset");
     expect(stdout).toContain("--list-presets");
+    expect(stdout).toContain("--ci");
   });
+
+  test("generates .github/workflows/ci.yml via --ci github with --preset", async () => {
+    const projectName = "cli-ci-rust";
+
+    const proc = Bun.spawn({
+      cmd: [
+        "bun", "run", CLI_PATH,
+        "--preset", "rust",
+        "--name", projectName,
+        "--ci", "github",
+        "--record-prompts",
+      ],
+      cwd: testDir,
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...process.env, NO_COLOR: "1" },
+    });
+
+    expect(await proc.exited).toBe(0);
+
+    const projectDir = join(testDir, projectName);
+    const ciPath = join(projectDir, ".github/workflows/ci.yml");
+    expect(existsSync(ciPath)).toBe(true);
+
+    const ciContent = await Bun.file(ciPath).text();
+    expect(ciContent).toContain("cargo test");
+    expect(ciContent).toContain("cargo clippy --all-targets -- -D warnings");
+    expect(ciContent).toContain("cargo fmt --check");
+
+    const manifest = JSON.parse(await Bun.file(join(projectDir, ".qwykz-manifest.json")).text());
+    expect(manifest.scaffold.ciTarget).toBe("github");
+    expect(manifest.promptAnswers.ciTarget).toBe("github");
+  });
+
+  test("generates parallel monorepo workflow via --yes --ci=github", async () => {
+    const projectName = "cli-ci-mono";
+
+    const proc = Bun.spawn({
+      cmd: [
+        "bun", "run", CLI_PATH,
+        "--yes",
+        "--name", projectName,
+        "--framework", "monorepo",
+        "--frontend", "react",
+        "--backend", "go",
+        "--ci=github",
+      ],
+      cwd: testDir,
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...process.env, NO_COLOR: "1" },
+    });
+
+    expect(await proc.exited).toBe(0);
+
+    const ciPath = join(testDir, projectName, ".github/workflows/ci.yml");
+    expect(existsSync(ciPath)).toBe(true);
+
+    const ciContent = await Bun.file(ciPath).text();
+    expect(ciContent).toContain("working-directory: frontend");
+    expect(ciContent).toContain("working-directory: backend");
+    expect(ciContent).toContain("go test -v ./...");
+    expect(ciContent).toContain("go vet ./...");
+
+    const cwd = join(testDir, projectName);
+    expect(Bun.spawnSync(["git", "init", "--quiet"], { cwd }).exitCode).toBe(0);
+    const emptyGlobalIgnore = join(testDir, "empty-gitignore");
+    await Bun.write(emptyGlobalIgnore, "");
+    const ignored = Bun.spawnSync([
+      "git", "-c", `core.excludesFile=${emptyGlobalIgnore}`, "check-ignore",
+      "backend/.env", "backend/.env.local", "frontend/.env", "frontend/.env.example",
+    ], { cwd });
+    expect(ignored.exitCode).toBe(0);
+    expect(ignored.stdout.toString().trim().split(/\r?\n/)).toEqual([
+      "backend/.env", "backend/.env.local", "frontend/.env",
+    ]);
+  });
+
+  test("rejects unknown --ci target with non-zero exit code", async () => {
+    const proc = Bun.spawn({
+      cmd: [
+        "bun", "run", CLI_PATH,
+        "--yes",
+        "--name", "invalid-ci-app",
+        "--ci", "jenkins",
+      ],
+      cwd: testDir,
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...process.env, NO_COLOR: "1" },
+    });
+
+    expect(await proc.exited).toBe(1);
+    const stderr = await new Response(proc.stderr).text();
+    expect(stderr).toContain("Unknown CI target");
+  });
+
+  test.each([[["--ci"]], [["--ci="]], [["--ci", "--learn"]]])(
+    "rejects --ci without a value before generating files (%p)",
+    async (flags) => {
+      const projectName = "missing-ci-value";
+      const proc = Bun.spawn({
+        cmd: ["bun", "run", CLI_PATH, "--yes", "--name", projectName, ...flags],
+        cwd: testDir,
+        stderr: "pipe",
+      });
+
+      expect(await proc.exited).toBe(1);
+      expect(await new Response(proc.stderr).text()).toContain("--ci requires a target");
+      expect(existsSync(join(testDir, projectName))).toBe(false);
+    },
+  );
 });
 

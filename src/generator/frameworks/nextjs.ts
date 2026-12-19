@@ -1,6 +1,6 @@
 import { mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { packageVersions } from "../../package-versions";
+import { packageOverrides, packageVersions, resolvePackageVersions } from "../../package-versions";
 import { readTemplate } from "../../template-engine";
 import type { PackageMap, ProjectOptions } from "../../types";
 import { generateDbPassword, generateJwtSecret } from "../shared/files";
@@ -14,43 +14,59 @@ export async function generateNextJsProject(options: ProjectOptions, rootDir = p
 
   await mkdir(join(targetDir, "app"), { recursive: true });
 
+  const versions = resolvePackageVersions([
+    "next",
+    "react",
+    "react-dom",
+    "@types/react",
+    "@types/react-dom",
+    "eslint",
+    "eslint-config-next",
+    "bcryptjs",
+    "@types/bcryptjs",
+    "@supabase/supabase-js",
+    "@clerk/nextjs",
+    "ioredis",
+    "@upstash/redis",
+  ]);
+
   const nextDependencies: PackageMap = {
     "@prisma/adapter-pg": packageVersions.dependencies["@prisma/adapter-pg"],
     "@prisma/client": packageVersions.dependencies["@prisma/client"],
-    next: "16.4.3",
+    next: versions.next!,
     pg: packageVersions.dependencies.pg,
-    react: "19.2.7",
-    "react-dom": "19.2.7",
+    react: versions.react!,
+    "react-dom": versions["react-dom"]!,
   };
   const nextDevDependencies: PackageMap = {
     "@types/bun": packageVersions.devDependencies["@types/bun"],
     "@prisma/config": packageVersions.devDependencies["@prisma/config"],
     "@types/node": packageVersions.devDependencies["@types/node"],
     "@types/pg": packageVersions.devDependencies["@types/pg"],
-    "@types/react": "19.2.17",
-    "@types/react-dom": "19.2.3",
-    eslint: "9.0.0",
-    "eslint-config-next": "16.4.3",
+    "@types/react": versions["@types/react"]!,
+    "@types/react-dom": versions["@types/react-dom"]!,
+    eslint: versions.eslint!,
+    "eslint-config-next": versions["eslint-config-next"]!,
     prisma: packageVersions.devDependencies.prisma,
     typescript: packageVersions.devDependencies.typescript,
   };
   if (options.authTarget === "local") {
     nextDependencies.zod = packageVersions.dependencies.zod;
-    nextDependencies.bcryptjs = "2.4.3";
+    nextDependencies.bcryptjs = versions.bcryptjs!;
     nextDependencies.jsonwebtoken = packageVersions.dependencies.jsonwebtoken;
     nextDevDependencies["@types/jsonwebtoken"] = packageVersions.devDependencies["@types/jsonwebtoken"];
-    nextDevDependencies["@types/bcryptjs"] = "2.4.6";
+    nextDevDependencies["@types/bcryptjs"] = versions["@types/bcryptjs"]!;
   } else if (options.authTarget === "supabase") {
     nextDependencies.zod = packageVersions.dependencies.zod;
-    nextDependencies["@supabase/supabase-js"] = "2.43.0";
+    nextDependencies["@supabase/supabase-js"] = versions["@supabase/supabase-js"]!;
   } else if (options.authTarget === "clerk") {
-    nextDependencies["@clerk/nextjs"] = "7.9.20";
+    nextDependencies["@clerk/nextjs"] = versions["@clerk/nextjs"]!;
   }
 
   if (options.cachingTarget === "docker") {
-    nextDependencies.ioredis = "5.4.1";
+    nextDependencies.ioredis = versions.ioredis!;
   } else if (options.cachingTarget === "upstash") {
-    nextDependencies["@upstash/redis"] = "1.31.5";
+    nextDependencies["@upstash/redis"] = versions["@upstash/redis"]!;
   }
 
   const pkgJson = {
@@ -69,6 +85,7 @@ export async function generateNextJsProject(options: ProjectOptions, rootDir = p
     },
     dependencies: nextDependencies,
     devDependencies: nextDevDependencies,
+    overrides: { ...packageOverrides },
   };
 
   console.log(

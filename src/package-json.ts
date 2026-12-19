@@ -1,4 +1,4 @@
-import { resolvePackageVersions } from "./package-versions";
+import { packageOverrides, resolvePackageVersions } from "./package-versions";
 import type {
   AuthTarget,
   DbTarget,
@@ -103,24 +103,38 @@ export async function createPackageJson(
     }
   }
 
+  const extraNames: string[] = [];
+  if (cachingTarget === "docker") extraNames.push("ioredis");
+  else if (cachingTarget === "upstash") extraNames.push("@upstash/redis");
+
+  if (authTarget === "local") {
+    extraNames.push("argon2", "jsonwebtoken", "@types/jsonwebtoken");
+  } else if (authTarget === "clerk") {
+    extraNames.push(framework === "express" ? "@clerk/express" : "@clerk/backend");
+  } else if (authTarget === "supabase") {
+    extraNames.push("@supabase/supabase-js");
+  }
+
+  const resolvedExtras = resolvePackageVersions(extraNames);
+
   if (cachingTarget === "docker") {
-    dependencies["ioredis"] = "5.4.1";
+    dependencies["ioredis"] = resolvedExtras["ioredis"]!;
   } else if (cachingTarget === "upstash") {
-    dependencies["@upstash/redis"] = "1.31.5";
+    dependencies["@upstash/redis"] = resolvedExtras["@upstash/redis"]!;
   }
 
   if (authTarget === "local") {
-    dependencies["argon2"] = "0.41.1";
-    dependencies["jsonwebtoken"] = "9.0.2";
-    devDependencies["@types/jsonwebtoken"] = "9.0.9";
+    dependencies["argon2"] = resolvedExtras["argon2"]!;
+    dependencies["jsonwebtoken"] = resolvedExtras["jsonwebtoken"]!;
+    devDependencies["@types/jsonwebtoken"] = resolvedExtras["@types/jsonwebtoken"]!;
   } else if (authTarget === "clerk") {
     if (framework === "express") {
-      dependencies["@clerk/express"] = "2.1.83";
+      dependencies["@clerk/express"] = resolvedExtras["@clerk/express"]!;
     } else {
-      dependencies["@clerk/backend"] = "3.26.2";
+      dependencies["@clerk/backend"] = resolvedExtras["@clerk/backend"]!;
     }
   } else if (authTarget === "supabase") {
-    dependencies["@supabase/supabase-js"] = "2.43.0";
+    dependencies["@supabase/supabase-js"] = resolvedExtras["@supabase/supabase-js"]!;
   }
 
   return {
@@ -146,5 +160,6 @@ export async function createPackageJson(
     },
     dependencies,
     devDependencies,
+    overrides: { ...packageOverrides },
   };
 }
