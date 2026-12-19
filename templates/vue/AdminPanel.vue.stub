@@ -1,0 +1,128 @@
+<script setup lang="ts">
+import { ref, watch } from 'vue'
+
+interface AdminUser {
+  id: string
+  email: string
+  name?: string | null
+  role: 'USER' | 'ADMIN'
+  createdAt?: string
+  created_at?: string
+}
+
+const props = defineProps<{ token?: string; getToken?: () => Promise<string | null>; currentUserId?: string }>()
+const emit = defineEmits<{ back: [] }>()
+const users = ref<AdminUser[]>([])
+const totalUsers = ref(0)
+const adminCount = ref(0)
+const loading = ref(true)
+const pendingId = ref<string | null>(null)
+const error = ref<string | null>(null)
+const apiUrl = `${import.meta.env.VITE_API_URL.replace(/\/?$/, '/')}api/admin`
+
+const adminFetch = async (path: string, options?: RequestInit) => {
+  const accessToken = props.getToken ? await props.getToken() : props.token
+  if (!accessToken) throw new Error('Sign in to manage users.')
+  const headers = new Headers(options?.headers)
+  headers.set('Authorization', `Bearer ${accessToken}`)
+  return fetch(`${apiUrl}${path}`, { ...options, headers })
+}
+
+const loadData = async () => {
+  loading.value = true
+  error.value = null
+  try {
+    const [statsResponse, usersResponse] = await Promise.all([
+      adminFetch("/stats"),
+      adminFetch("/users"),
+    ])
+    if (!statsResponse.ok || !usersResponse.ok) {
+      const response = !statsResponse.ok ? statsResponse : usersResponse
+      throw new Error(response.status === 403 ? 'Administrator access is required.' : `Admin request failed (${response.status}).`)
+    }
+    const [stats, result] = await Promise.all([statsResponse.json(), usersResponse.json()])
+    totalUsers.value = stats.users.total
+    adminCount.value = stats.users.admin
+    users.value = result.users
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : 'Could not load admin data.'
+  } finally {
+    loading.value = false
+  }
+}
+
+const updateRole = async (user: AdminUser) => {
+  pendingId.value = user.id
+  error.value = null
+  try {
+    const response = await adminFetch(`/users/${encodeURIComponent(user.id)}/role`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ role: user.role === 'ADMIN' ? 'USER' : 'ADMIN' }),
+    })
+    if (!response.ok) throw new Error(`Could not update role (${response.status}).`)
+    await loadData()
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : 'Could not update user role.'
+  } finally {
+    pendingId.value = null
+  }
+}
+
+const deleteUser = async (user: AdminUser) => {
+  if (!window.confirm(`Delete ${user.email}? This cannot be undone.`)) return
+  pendingId.value = user.id
+  error.value = null
+  try {
+    const response = await adminFetch(`/users/${encodeURIComponent(user.id)}`, {
+      method: 'DELETE',
+    })
+    if (!response.ok) throw new Error(`Could not delete user (${response.status}).`)
+    await loadData()
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : 'Could not delete user.'
+  } finally {
+    pendingId.value = null
+  }
+}
+
+watch(() => props.token, () => void loadData(), { immediate: true })
+</script>
+
+<template>
+  <main class="min-h-screen bg-gray-50 p-6 text-gray-900">
+    <div class="mx-auto max-w-6xl space-y-6">
+      <header class="flex items-center justify-between">
+        <div>
+          <h1 class="text-3xl font-bold">Admin dashboard</h1>
+          <p class="mt-1 text-gray-600">Manage users and administrator access.</p>
+        </div>
+        <button class="rounded-md bg-white px-4 py-2 shadow-sm" @click="emit('back')">Back</button>
+      </header>
+      <p v-if="error" role="alert" class="rounded-md bg-red-50 p-4 text-red-700">{{ error }}</p>
+      <p v-if="loading">Loading admin data...</p>
+      <template v-else>
+        <section class="grid gap-4 sm:grid-cols-2">
+          <article class="rounded-xl bg-white p-6 shadow-sm"><h2 class="text-sm text-gray-600">Total users</h2><p class="mt-2 text-3xl font-bold">{{ totalUsers }}</p></article>
+          <article class="rounded-xl bg-white p-6 shadow-sm"><h2 class="text-sm text-gray-600">Administrators</h2><p class="mt-2 text-3xl font-bold">{{ adminCount }}</p></article>
+        </section>
+        <section class="overflow-x-auto rounded-xl bg-white shadow-sm">
+          <table class="min-w-full divide-y divide-gray-200">
+            <thead class="bg-gray-50 text-left text-xs uppercase text-gray-500"><tr><th class="px-5 py-3">User</th><th class="px-5 py-3">Role</th><th class="px-5 py-3">Joined</th><th class="px-5 py-3">Actions</th></tr></thead>
+            <tbody class="divide-y divide-gray-100">
+              <tr v-for="user in users" :key="user.id">
+                <td class="px-5 py-3">{{ user.name || user.email }}<div class="text-sm text-gray-500">{{ user.email }}</div></td>
+                <td class="px-5 py-3">{{ user.role }}</td>
+                <td class="px-5 py-3">{{ user.createdAt || user.created_at ? new Date(user.createdAt || user.created_at!).toLocaleDateString() : '—' }}</td>
+                <td class="space-x-2 px-5 py-3">
+                  <button :disabled="pendingId === user.id || user.id === currentUserId" class="rounded bg-blue-50 px-3 py-1 text-blue-700 disabled:opacity-50" @click="void updateRole(user)">{{ user.role === 'ADMIN' ? 'Demote' : 'Promote' }}</button>
+                  <button :disabled="pendingId === user.id || user.id === currentUserId" class="rounded bg-red-50 px-3 py-1 text-red-700 disabled:opacity-50" @click="void deleteUser(user)">Delete</button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </section>
+      </template>
+    </div>
+  </main>
+</template>

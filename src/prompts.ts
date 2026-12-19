@@ -10,6 +10,7 @@ import {
 import pc from "picocolors";
 import { resolve } from "node:path";
 import { readFileSync } from "node:fs";
+import { getAdminOptionError } from "./generator/admin-module";
 import { registry } from "./plugins/registry";
 import type {
   AuthTarget,
@@ -84,6 +85,21 @@ export const isExperimental = hasFlag("--experimental");
 /** Educational scaffolding / hands-on learning mode: --learn */
 export const isLearnMode = hasFlag("--learn");
 
+/** Opt-in admin module with role-protected endpoints: --admin */
+export const isAdminModule = hasFlag("--admin");
+
+async function promptForAdmin(options: ProjectOptions): Promise<ProjectOptions> {
+  if (isAdminModule) return { ...options, adminModule: true };
+  if (getAdminOptionError(options)) return options;
+
+  const includeAdmin = await confirm({
+    message: "Include the Admin module (role-protected user management)?",
+    initialValue: false,
+  });
+  stopOnCancel(includeAdmin);
+  return includeAdmin ? { ...options, adminModule: true } : options;
+}
+
 function parseCiFlag(): CiTarget | undefined {
   const raw = getFlagValue("--ci");
   if (raw === undefined && !hasFlag("--ci")) return undefined;
@@ -126,6 +142,7 @@ Options:
   --list-presets             Display all available stack presets
   --ci <target>              Generate CI workflow (github, none)
   --learn                    Generate hands-on learning workspace with GUIDE.md
+  --admin                    Add admin module with role-protected management endpoints
   --dry-run                  Preview generated files without touching disk
   --show-diff                Show full file diffs in dry-run mode
   --strict                   Print package policy rationale for all added packages
@@ -159,6 +176,7 @@ Options:
       ...(isExperimental ? { experimental: true } : {}),
       deploymentTarget: getFlagValue("--deploy"),
       learn: isLearnMode,
+      adminModule: isAdminModule,
       ...(ciFlag ? { ciTarget: ciFlag } : {}),
     };
     if (getFlagValue("--db")) overrides.dbTarget = getFlagValue("--db") as DbTarget;
@@ -227,6 +245,7 @@ Options:
       experimental: isExperimental,
       deploymentTarget,
       learn: isLearnMode,
+      adminModule: isAdminModule,
       ...(ciFlag ? { ciTarget: ciFlag } : {}),
     };
   }
@@ -340,7 +359,7 @@ Options:
       ...(ciTarget !== "none" ? { ciTarget } : {}),
     });
 
-    if (resolved) return resolved;
+    if (resolved) return promptForAdmin(resolved);
   }
 
   const projectType = await select({
@@ -572,7 +591,7 @@ Options:
     ciTarget = includeCi ? "github" : "none";
   }
 
-  return {
+  return promptForAdmin({
     framework: framework as Framework,
     projectName: normalizePackageName(String(projectName)),
     dbTarget: dbTarget as DbTarget,
@@ -591,7 +610,7 @@ Options:
     deploymentTarget,
     learn: isLearnSelected,
     ...(ciTarget !== "none" ? { ciTarget } : {}),
-  };
+  });
 }
 
 export async function promptForAutomaticSetup(options: ProjectOptions) {

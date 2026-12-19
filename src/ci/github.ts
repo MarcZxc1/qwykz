@@ -247,6 +247,7 @@ function renderPythonJob(
     - name: Run tests
       env:
         DATABASE_URL: "postgresql://postgres:postgres@localhost:5432/ci_test"
+        JWT_SECRET: "qwykz-ci-placeholder-for-import-checks"
       run: |
         if [ -d tests ]; then
           pytest

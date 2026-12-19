@@ -1,9 +1,10 @@
 import re
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 from enum import Enum
 
-from pydantic import field_validator
+from pydantic import ConfigDict, field_validator
+from sqlalchemy import DateTime
 from sqlmodel import Field, SQLModel
 
 
@@ -24,11 +25,15 @@ class User(UserBase, table=True):
     
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
     password: str
-    created_at: datetime = Field(default_factory=datetime.utcnow)
-    updated_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC), sa_type=DateTime(timezone=True))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC), sa_type=DateTime(timezone=True))
 
 
-class UserCreate(UserBase):
+class UserCreate(SQLModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: str
+    name: str
     password: str = Field(min_length=8, max_length=128)
 
     @field_validator("email")

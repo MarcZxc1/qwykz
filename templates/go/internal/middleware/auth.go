@@ -1,11 +1,15 @@
 package middleware
 
 import (
+	"errors"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/golang-jwt/jwt/v5"
+	"gorm.io/gorm"
+	"qwykz-app/internal/database"
 	"qwykz-app/internal/models"
 )
 
@@ -43,29 +47,28 @@ func RequireRole(allowedRoles ...models.Role) fiber.Handler {
 			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "Invalid token claims"})
 		}
 
-		userRoleStr, ok := claims["role"].(string)
-		if !ok {
-			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "Role not found in token"})
+		userID, ok := claims["userId"].(string)
+		if !ok || userID == "" {
+			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "Invalid token subject"})
 		}
 
-		userRole := models.Role(userRoleStr)
-
-		// Check if user has required role
-		hasRole := false
-		for _, role := range allowedRoles {
-			if userRole == role {
-				hasRole = true
-				break
+		userRole, _ := claims["role"].(string)
+		if slices.Contains(allowedRoles, models.RoleAdmin) {
+			var user models.User
+			err := database.DB.Select("role").First(&user, "id = ?", userID).Error
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "Admin role required"})
 			}
+			if err != nil {
+				return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Could not verify administrator role"})
+			}
+			userRole = string(user.Role)
 		}
-
-		if !hasRole {
+		if !slices.Contains(allowedRoles, models.Role(userRole)) {
 			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "Insufficient permissions"})
 		}
 
-		// Store user ID in locals for further use
-		c.Locals("userID", claims["userId"])
-
+		c.Locals("userID", userID)
 		return c.Next()
 	}
 }

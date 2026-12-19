@@ -327,6 +327,10 @@ Scope:
   * End-to-end functional `/admin` UI connected directly to the role-protected backend admin endpoints, with database-backed role enforcement.
 * Recorded in `.qwykz-manifest.json`, `AGENTS.md`, and `LEARN.md` when enabled.
 
+Current status:
+
+* Completed. `--admin` generates protected management APIs for all built-in backends, React/Vue admin surfaces, Next.js admin routes, explicit administrator promotion commands, and scaffold metadata/docs. Admin guards fail closed and re-read persisted roles; client registration cannot grant administrator access.
+
 Why this matters:
 
 * Almost every real-world app eventually needs an operational admin surface for managing users, roles, and system metrics.
@@ -412,8 +416,8 @@ Why this matters:
 11. Deterministic staging & deduplication. *(Done)*
 12. Educational scaffolding & `LEARN.md` / `GUIDE.md` guide. *(Done)*
 13. Scaffolded GitHub Actions CI/CD (`--ci github`). *(Done)*
-14. Opt-in functional Admin Page & Module (`--admin`) for SPA, API/backend-only, and fullstack. *(Next)*
-15. Production multi-stage Dockerfiles across all stacks.
+14. Opt-in functional Admin Page & Module (`--admin`) for SPA, API/backend-only, and fullstack. *(Done)*
+15. Production multi-stage Dockerfiles across all stacks. *(Next)*
 16. Interactive OpenAPI & Swagger docs (`/docs`).
 17. Database seeding & fixtures (`db:seed`).
 18. Post-scaffold resource generator (`qwykz add`).

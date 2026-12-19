@@ -1,0 +1,219 @@
+import { describe, expect, it } from "bun:test";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { applyAdminModule } from "../src/generator/admin-module";
+import { buildScaffoldPlan } from "../src/generator/scaffold-plan";
+import type { Framework, ProjectOptions } from "../src/types";
+
+function options(framework: Framework, overrides: Partial<ProjectOptions> = {}): ProjectOptions {
+  return {
+    framework,
+    projectName: "admin-check",
+    dbTarget: "local",
+    authTarget: "local",
+    cachingTarget: "none",
+    extraPackages: [],
+    noAiContext: true,
+    ...overrides,
+  };
+}
+
+async function build(framework: Framework, overrides: Partial<ProjectOptions> = {}) {
+  return buildScaffoldPlan(options(framework, overrides));
+}
+
+describe("opt-in Admin module", () => {
+  it("does not add admin files or metadata when disabled", async () => {
+    const plan = await build("express");
+    const paths = plan.files.map((file) => file.path);
+    const manifest = JSON.parse(plan.files.find((file) => file.path === ".qwykz-manifest.json")!.content);
+
+    expect(paths.some((path) => path.includes("admin"))).toBe(false);
+    expect(manifest.scaffold.adminModule).toBeUndefined();
+  });
+
+  it.each([
+    ["express", "src/routes/admin.routes.ts", "/api/admin"],
+    ["hono", "src/routes/admin.routes.ts", 'get("/stats"'],
+    ["elysia", "src/routes/admin.routes.ts", "/api/admin"],
+    ["python", "app/api/routes/admin.py", '@router.get("/stats")'],
+    ["go", "internal/handlers/admin.go", "func AdminStats"],
+    ["rust", "src/api/handlers/admin.rs", "pub async fn stats"],
+  ] as const)("generates protected management endpoints for %s", async (framework, routePath, routeMarker) => {
+    const plan = await build(framework, { adminModule: true });
+    const files = new Map(plan.files.map((file) => [file.path, file.content]));
+    const manifest = JSON.parse(files.get(".qwykz-manifest.json")!);
+
+    expect(files.get(routePath)).toContain(routeMarker);
+    expect(files.get(".qwykz-manifest.json")).toContain('"adminModule": true');
+    expect(manifest.scaffold.adminModule).toBe(true);
+    expect(files.has("scripts/promote-admin.ts") || files.has("scripts/promote_admin.py") ||
+      files.has("cmd/promote-admin/main.go") || files.has("src/bin/promote_admin.rs")).toBe(true);
+  });
+
+  it.each(["react", "vue"] as const)("generates a connected %s admin surface", async (framework) => {
+    const plan = await build(framework, { adminModule: true });
+    const files = new Map(plan.files.map((file) => [file.path, file.content]));
+    const panelPath = framework === "react" ? "src/components/AdminPanel.tsx" : "src/components/AdminPanel.vue";
+
+    expect(files.get(panelPath)).toContain("api/admin");
+    expect(files.get(framework === "react" ? "src/App.tsx" : "src/App.vue")).toContain("Admin Panel");
+  });
+
+  it("generates Next.js admin API routes and UI", async () => {
+    const plan = await build("nextjs", { adminModule: true });
+    const paths = new Set(plan.files.map((file) => file.path));
+
+    expect(paths.has("app/api/admin/stats/route.ts")).toBe(true);
+    expect(paths.has("app/api/admin/users/route.ts")).toBe(true);
+    expect(paths.has("app/api/admin/users/[id]/role/route.ts")).toBe(true);
+    expect(paths.has("app/admin/page.tsx")).toBe(true);
+    expect(paths.has("scripts/promote-admin.ts")).toBe(true);
+  });
+
+  it("adds backend endpoints and frontend UI in a monorepo", async () => {
+    const plan = await build("monorepo", {
+      adminModule: true,
+      backendFramework: "express",
+      frontendFramework: "react",
+    });
+    const paths = new Set(plan.files.map((file) => file.path));
+
+    expect(paths.has("backend/src/routes/admin.routes.ts")).toBe(true);
+    expect(paths.has("frontend/src/components/AdminPanel.tsx")).toBe(true);
+  });
+
+  it.each(["standalone", "monorepo"] as const)("uses the generated Go module for %s Admin imports", async (layout) => {
+    const monorepo = layout === "monorepo";
+    const plan = await build(monorepo ? "monorepo" : "go", {
+      adminModule: true,
+      ...(monorepo ? { backendFramework: "go", frontendFramework: "react" } : {}),
+    });
+    const prefix = monorepo ? "backend/" : "";
+    const files = new Map(plan.files.map(({ path, content }) => [path, content]));
+    const module = files.get(`${prefix}go.mod`)!.match(/^module (.+)$/m)![1];
+    for (const path of ["internal/handlers/admin.go", "cmd/promote-admin/main.go"]) {
+      expect(files.get(`${prefix}${path}`)).toContain(`"${module}/internal/database"`);
+    }
+    expect(files.get(`${prefix}cmd/promote-admin/main.go`)).toContain("godotenv.Load()");
+  });
+
+  it("keeps the Rust API as the default executable", async () => {
+    const plan = await build("rust", { adminModule: true });
+    const cargo = plan.files.find(({ path }) => path === "Cargo.toml")!.content;
+    expect(cargo).toContain(`default-run = ${cargo.match(/^name = (.+)$/m)![1]}`);
+  });
+
+  it("documents the FastAPI promotion script as a package module", async () => {
+    const plan = await build("python", { adminModule: true });
+    expect(plan.files.find(({ path }) => path === "LEARN.md")!.content).toContain("python -m scripts.promote_admin <email>");
+  });
+
+  it("rejects combined Admin and hands-on scaffolding before generation", async () => {
+    await expect(build("python", { adminModule: true, learn: true })).rejects.toThrow("--admin cannot be combined with --learn");
+  });
+
+  it.each(["--admin", "--learn", ""])("resolves Admin for the interactive curated preset (%s)", async (flag) => {
+    const child = Bun.spawn(["bun", "-e", `
+      import { mock, expect } from "bun:test";
+      const flag = ${JSON.stringify(flag)};
+      if (flag) process.argv.push(flag);
+      process.argv.push("--ci", "none");
+      const selections = ["preset", "api-express", "standard"];
+      const confirm = mock(async () => true);
+      mock.module("@clack/prompts", () => ({
+        text: async () => "interactive-admin", select: async () => selections.shift(),
+        intro() {}, outro() {}, cancel() {}, isCancel: () => false, confirm,
+      }));
+      const { promptForProjectOptions } = await import("./src/prompts");
+      const result = await promptForProjectOptions();
+      expect(result.framework).toBe("express");
+      expect(Boolean(result.adminModule)).toBe(flag !== "--learn");
+      expect(confirm).toHaveBeenCalledTimes(flag ? 0 : 1);
+    `], { stderr: "pipe", stdout: "ignore" });
+    const [code, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+    if (code !== 0) throw new Error(stderr);
+  });
+
+  it("checks the current actor and applies user changes within the same locked transaction", async () => {
+    const root = await mkdtemp(join(tmpdir(), "qwykz-admin-transaction-"));
+    try {
+      const plan = await build("express", { adminModule: true });
+      const helper = plan.files.find(({ path }) => path === "src/lib/admin-users.ts")!;
+      await writeFile(join(root, "admin-users.ts"), helper.content);
+      await writeFile(join(root, "prisma.ts"), `
+        export const events: string[] = [];
+        export const roles = new Map([["actor", "ADMIN"], ["member", "USER"]]);
+        export const prisma = {
+          async $transaction(run: (tx: object) => Promise<unknown>) {
+            events.push("begin");
+            const result = await run({
+              async $executeRaw(sql: TemplateStringsArray) { events.push(sql[0]!); },
+              user: {
+                async findUnique({ where: { id } }: { where: { id: string } }) {
+                  events.push("read " + id);
+                  return { role: roles.get(id) };
+                },
+                async update({ where: { id }, data: { role } }: { where: { id: string }; data: { role: string } }) {
+                  events.push("update " + id);
+                  roles.set(id, role);
+                  return { id, role };
+                },
+              },
+            });
+            events.push("commit");
+            return result;
+          },
+        };
+      `);
+      const { mutateAdminUser } = await import(join(root, "admin-users.ts"));
+      const { roles, events } = await import(join(root, "prisma.ts"));
+      expect(await mutateAdminUser("actor", "member", "ADMIN")).toMatchObject({ status: 200 });
+      expect(roles.get("member")).toBe("ADMIN");
+      expect(events).toEqual(["begin", 'LOCK TABLE "User" IN SHARE ROW EXCLUSIVE MODE', "read actor", "read member", "update member", "commit"]);
+      roles.set("actor", "USER");
+      expect(await mutateAdminUser("actor", "member", null)).toMatchObject({ status: 403 });
+      expect(roles.get("member")).toBe("ADMIN");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it.each(["express", "hono", "elysia"] as const)("uses persisted roles for managed %s Admin requests", async (framework) => {
+    const plan = await build(framework, { authTarget: "clerk", adminModule: true });
+    const files = new Map(plan.files.map(({ path, content }) => [path, content]));
+    const guard = framework === "elysia" ? "src/routes/admin.routes.ts" : "src/middlewares/admin.guard.ts";
+    expect(files.get(guard)).toContain("prisma.user.findUnique");
+    expect(files.get("scripts/enroll-admin-user.ts")).toContain("prisma.user.create");
+    expect(files.get("package.json")).toContain('"admin:enroll"');
+  });
+
+  it.each(["react", "vue"] as const)("gets the current Clerk token for each %s Admin request", async (framework) => {
+    const plan = await build(framework, { authTarget: "clerk", adminModule: true });
+    const files = new Map(plan.files.map(({ path, content }) => [path, content]));
+    const react = framework === "react";
+    const app = files.get(react ? "src/App.tsx" : "src/App.vue")!;
+    expect(app).toContain(react ? "getToken={getToken}" : ':get-token="getToken"');
+    expect(app).not.toContain("adminToken");
+    expect(files.get(react ? "src/components/AdminPanel.tsx" : "src/components/AdminPanel.vue")).toContain("getToken");
+  });
+
+  it("generates Laravel role migration, protected routes, and bootstrap command", async () => {
+    const root = await mkdtemp(join(tmpdir(), "qwykz-admin-laravel-"));
+    const project = join(root, "laravel-check");
+    try {
+      await mkdir(join(project, "routes"), { recursive: true });
+      await writeFile(join(project, "routes/api.php"), "<?php\n");
+      await writeFile(join(project, "routes/console.php"), "<?php\n");
+      await applyAdminModule(root, options("laravel", { adminModule: true, projectName: "laravel-check" }));
+
+      expect(await Bun.file(join(project, "app/Http/Controllers/Api/AdminController.php")).exists()).toBe(true);
+      expect(await Bun.file(join(project, "database/migrations/2026_12_20_000000_add_role_to_users_table.php")).exists()).toBe(true);
+      expect((await Bun.file(join(project, "routes/api.php")).text())).toContain("auth:sanctum");
+      expect((await Bun.file(join(project, "routes/console.php")).text())).toContain("qwykz:promote-admin");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});

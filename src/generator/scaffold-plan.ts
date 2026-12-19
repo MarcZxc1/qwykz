@@ -5,9 +5,11 @@ import type { ProjectOptions, ScaffoldPlan } from "../types";
 import { generateProjectFiles } from "./dispatcher";
 import { buildPackageAudit, collectScaffoldFiles } from "./package-policy";
 import { applyPluginOverlay } from "./plugin-generation";
+import { applyAdminModule, validateAdminOptions } from "./admin-module";
 
 export async function buildScaffoldPlan(options: ProjectOptions): Promise<ScaffoldPlan> {
   validateProjectName(options.projectName);
+  validateAdminOptions(options);
   const { registry } = await import("../plugins/registry");
   const frameworkPlugin = registry.getPluginForFramework(options.framework);
   const authPlugin = registry.getAuthProvider(options.authTarget);
@@ -68,6 +70,7 @@ export async function buildScaffoldPlan(options: ProjectOptions): Promise<Scaffo
   try {
     await generateProjectFiles(stagedOptions, stagingRoot);
     const projectRoot = join(stagingRoot, options.projectName);
+    await applyAdminModule(stagingRoot, options);
     if (authPlugin) {
       await applyPluginOverlay(
         projectRoot,
