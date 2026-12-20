@@ -41,7 +41,7 @@ Or provision/update an administrator later from a trusted terminal:
 | Rust Axum | `cargo run --bin provision_admin` | `cargo run --bin promote_admin -- <email>` |
 | Laravel | `php artisan qwykz:provision-admin` | `php artisan qwykz:promote-admin <email>` |
 
-For **Supabase Auth**, `scripts/provision-admin.ts` uses `@supabase/supabase-js` with `SUPABASE_URL` and `SUPABASE_ANON_KEY` (no `SUPABASE_SERVICE_ROLE_KEY` required): it signs up the admin account (falling back to `signInWithPassword` if the user already exists) and upserts the matching Supabase UUID in PostgreSQL with `role: "ADMIN"`.
+For **Supabase Auth**, `scripts/provision-admin.ts` uses `@supabase/supabase-js` with `SUPABASE_URL` and `SUPABASE_ANON_KEY` (no `SUPABASE_SERVICE_ROLE_KEY` required): it checks PostgreSQL first for idempotent re-runs, then signs in (`signInWithPassword`) or signs up (`signUp`) as needed and upserts the matching Supabase UUID in PostgreSQL with `role: "ADMIN"`.
 
 For **Clerk Auth**, `scripts/provision-admin.ts` uses `CLERK_SECRET_KEY` against Clerk's Backend API (`https://api.clerk.com/v1/users`): it looks up an existing Clerk user by email (or creates one if absent), sets `public_metadata.role = "admin"`, and upserts the matching Clerk user ID in PostgreSQL with `role: "ADMIN"`.
 

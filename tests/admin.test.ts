@@ -474,28 +474,40 @@ describe("opt-in Admin module", () => {
       await writeFile(scriptPath, scriptContent!);
       await writeFile(prismaStubPath, "export const prisma = {};\n");
 
-      for (const mode of ["signup", "existing-error", "existing-empty-identities"] as const) {
+      for (const mode of ["signup", "existing-confirmed-signin", "existing-db-row", "unconfirmed-existing", "rate-limited"] as const) {
         const child = Bun.spawn(["bun", "-e", `
           import { mock, expect } from "bun:test";
           const mode = ${JSON.stringify(mode)};
           const upserts: any[] = [];
+          const updates: any[] = [];
           let disconnected = false;
           let signInCalls = 0;
+          let signUpCalls = 0;
           mock.module("@supabase/supabase-js", () => ({
             createClient: () => ({
               auth: {
                 signUp: async () => {
+                  signUpCalls += 1;
                   if (mode === "signup") {
                     return { data: { user: { id: "uuid-new-1", identities: [{ id: "id-1" }] }, session: { access_token: "tok" } }, error: null };
                   }
-                  if (mode === "existing-empty-identities") {
+                  if (mode === "rate-limited") {
+                    return { data: { user: null, session: null }, error: { message: "email rate limit exceeded" } };
+                  }
+                  if (mode === "unconfirmed-existing") {
                     return { data: { user: { id: "uuid-fake", identities: [] }, session: null }, error: null };
                   }
-                  return { data: { user: null, session: null }, error: { message: "User already registered" } };
+                  throw new Error("signUp should not be called for " + mode);
                 },
                 signInWithPassword: async () => {
                   signInCalls += 1;
-                  return { data: { user: { id: "uuid-existing-2" }, session: { access_token: "tok2" } }, error: null };
+                  if (mode === "existing-confirmed-signin") {
+                    return { data: { user: { id: "uuid-existing-2" }, session: { access_token: "tok2" } }, error: null };
+                  }
+                  if (mode === "unconfirmed-existing") {
+                    return { data: { user: null, session: null }, error: { message: "Email not confirmed" } };
+                  }
+                  return { data: { user: null, session: null }, error: { message: "Invalid login credentials" } };
                 },
               },
             }),
@@ -503,6 +515,14 @@ describe("opt-in Admin module", () => {
           mock.module(${JSON.stringify(prismaStubPath)}, () => ({
             prisma: {
               user: {
+                findUnique: async () =>
+                  mode === "existing-db-row"
+                    ? { id: "uuid-db-3", email: "admin@supa.test", role: "USER" }
+                    : null,
+                update: async (args: any) => {
+                  updates.push(args);
+                  return { id: "uuid-db-3", email: "admin@supa.test", role: "ADMIN" };
+                },
                 upsert: async (args: any) => {
                   upserts.push(args);
                   return args.create;
@@ -513,14 +533,46 @@ describe("opt-in Admin module", () => {
               },
             },
           }));
-          await import(${JSON.stringify(scriptPath)});
-          expect(disconnected).toBe(true);
-          expect(upserts).toHaveLength(1);
-          const expectedId = mode === "signup" ? "uuid-new-1" : "uuid-existing-2";
-          expect(upserts[0].where).toEqual({ id: expectedId });
-          expect(upserts[0].create).toEqual({ id: expectedId, email: "admin@supa.test", name: "Admin", role: "ADMIN" });
-          expect(upserts[0].update).toEqual({ email: "admin@supa.test", role: "ADMIN" });
-          expect(signInCalls).toBe(mode === "signup" ? 0 : 1);
+          if (mode === "unconfirmed-existing") {
+            let caught: unknown;
+            try {
+              await import(${JSON.stringify(scriptPath)});
+            } catch (err) {
+              caught = err;
+            }
+            expect(disconnected).toBe(true);
+            expect(caught).toBeInstanceOf(Error);
+            expect((caught as Error).message).toContain("Confirm");
+            expect(signUpCalls).toBe(0);
+          } else if (mode === "rate-limited") {
+            let caught: unknown;
+            try {
+              await import(${JSON.stringify(scriptPath)});
+            } catch (err) {
+              caught = err;
+            }
+            expect(disconnected).toBe(true);
+            expect(caught).toBeInstanceOf(Error);
+            expect((caught as Error).message).toContain("admin:enroll");
+            expect((caught as Error).message).toContain("email rate limit exceeded");
+          } else {
+            await import(${JSON.stringify(scriptPath)});
+            expect(disconnected).toBe(true);
+            if (mode === "existing-db-row") {
+              expect(signInCalls).toBe(0);
+              expect(signUpCalls).toBe(0);
+              expect(updates).toHaveLength(1);
+              expect(updates[0]).toEqual({ where: { id: "uuid-db-3" }, data: { role: "ADMIN" } });
+            } else {
+              expect(upserts).toHaveLength(1);
+              const expectedId = mode === "signup" ? "uuid-new-1" : "uuid-existing-2";
+              expect(upserts[0].where).toEqual({ id: expectedId });
+              expect(upserts[0].create).toEqual({ id: expectedId, email: "admin@supa.test", name: "Admin", role: "ADMIN" });
+              expect(upserts[0].update).toEqual({ email: "admin@supa.test", role: "ADMIN" });
+              expect(signInCalls).toBe(1);
+              expect(signUpCalls).toBe(mode === "signup" ? 1 : 0);
+            }
+          }
         `], {
           stderr: "pipe",
           stdout: "pipe",

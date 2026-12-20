@@ -39,8 +39,9 @@ Improve interactive and CLI scaffolding UX when selecting **Supabase** (database
 ### Supabase Auth
 - Generated for Express, Hono, and Elysia when `adminModule === true && authTarget === "supabase"`, exposed as `"admin:provision": "bun run scripts/provision-admin.ts"` (alongside `admin:enroll` and `admin:promote`).
 - Reads `SUPABASE_URL` and `SUPABASE_ANON_KEY` from `.env`, and `QWYKZ_ADMIN_EMAIL` / `QWYKZ_ADMIN_PASSWORD` (or `ADMIN_EMAIL` / `ADMIN_PASSWORD`) from environment variables.
-- Calls `supabase.auth.signUp({ email, password, options: { data: { name: "Admin" } } })`.
-- If the account already exists in Supabase Auth (or returns empty `identities`), falls back to `supabase.auth.signInWithPassword({ email, password })` to resolve the user's UUID.
+- Checks PostgreSQL (`prisma.user.findUnique({ where: { email } })`) first: if an enrolled user already exists for that email, ensures `role: "ADMIN"` without triggering Supabase's signup cooldown.
+- Otherwise, attempts `supabase.auth.signInWithPassword({ email, password })` first so already-confirmed Supabase Auth users resolve without calling `signUp`.
+- If sign-in reports an unconfirmed email, fails fast with actionable confirmation/`admin:enroll` guidance; otherwise calls `supabase.auth.signUp({ email, password, options: { data: { name: "Admin" } } })`.
 - Upserts the resolved Supabase user ID in PostgreSQL via Prisma with `role: "ADMIN"` (`password` remains `null` in PostgreSQL).
 - Does **not** require or store `SUPABASE_SERVICE_ROLE_KEY`.
 
