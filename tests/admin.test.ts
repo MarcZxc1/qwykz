@@ -123,7 +123,11 @@ describe("opt-in Admin module", () => {
       const selections = ["preset", "api-express", "standard"];
       const texts = ["interactive-admin", "Admin@Example.com"];
       const confirm = mock(async () => true);
-      const password = mock(async () => "AdminPass123!");
+      const passwordCalls: Array<{ message: string; validate?: (value: string | undefined) => string | Error | undefined }> = [];
+      const password = mock(async (opts: { message: string; validate?: (value: string | undefined) => string | Error | undefined }) => {
+        passwordCalls.push(opts);
+        return "AdminPass123!";
+      });
       mock.module("@clack/prompts", () => ({
         text: async () => texts.shift(), select: async () => selections.shift(),
         password,
@@ -138,7 +142,9 @@ describe("opt-in Admin module", () => {
         expect(password).toHaveBeenCalledTimes(0);
         expect(result.adminEmail).toBeUndefined();
       } else {
-        expect(password).toHaveBeenCalledTimes(1);
+        expect(password).toHaveBeenCalledTimes(2);
+        expect(passwordCalls[1]?.validate?.("WrongPass123!")).toBe("Passwords do not match.");
+        expect(passwordCalls[1]?.validate?.("AdminPass123!")).toBeUndefined();
         expect(result.adminEmail).toBe("admin@example.com");
         expect(result.adminPassword).toBe("AdminPass123!");
       }

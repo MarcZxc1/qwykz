@@ -166,6 +166,16 @@ async function promptForAdmin(options: ProjectOptions): Promise<ProjectOptions> 
       },
     });
     stopOnCancel(passwordAnswer);
+
+    const confirmAnswer = await password({
+      message: "Confirm admin account password:",
+      validate(value) {
+        if (value !== String(passwordAnswer)) {
+          return "Passwords do not match.";
+        }
+      },
+    });
+    stopOnCancel(confirmAnswer);
     adminPassword = String(passwordAnswer);
   }
 
