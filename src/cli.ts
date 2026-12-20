@@ -23,7 +23,7 @@ function outputFrom(stream: ReadableStream<Uint8Array> | number | null | undefin
   return new Response(stream).text();
 }
 
-function formatCommandFailure(command: string[], exitCode: number, output: string) {
+export function formatCommandFailure(command: string[], exitCode: number, output: string) {
   const cmdStr = command.join(" ");
   const details = output.trim();
   const truncatedDetails = details.length > 16_000
@@ -35,7 +35,7 @@ function formatCommandFailure(command: string[], exitCode: number, output: strin
     "    • Re-run with --verbose to stream command output live",
   ];
 
-  if (cmdStr.startsWith("bun ") || cmdStr.startsWith("bunx ")) {
+  if (cmdStr.startsWith("bun install") || cmdStr.startsWith("bunx ")) {
     suggestions.push(
       "    • Check your internet connection and npm registry access",
       "    • Ensure Bun is installed and up-to-date (https://bun.sh)",
@@ -56,8 +56,13 @@ function formatCommandFailure(command: string[], exitCode: number, output: strin
   if (cmdStr.startsWith("psql ") || cmdStr.startsWith("createdb ")) {
     suggestions.push("    • Ensure local PostgreSQL is running and the postgres user can create databases");
   }
-  if (cmdStr.includes("prisma")) {
-    suggestions.push("    • Ensure your DATABASE_URL is correct in .env");
+  if (cmdStr.includes("prisma") || cmdStr.includes("db:push") || details.includes("P1001") || details.includes("prisma")) {
+    suggestions.push("    • Ensure your DATABASE_URL and DIRECT_URL are correct in .env");
+  }
+  if (details.includes("P1001") && details.includes("supabase.co")) {
+    suggestions.push(
+      "    • Supabase direct hosts (db.<ref>.supabase.co:5432) are IPv6-only; on IPv4 networks, set DIRECT_URL to your Supabase Session Pooler URL (*.pooler.supabase.com:5432)",
+    );
   }
 
   return [

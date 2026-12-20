@@ -121,6 +121,15 @@ function isValidHttpUrl(value: string): boolean {
   }
 }
 
+function isSupabaseTransactionPoolerUrl(value: string): boolean {
+  try {
+    const parsed = new URL(value.trim());
+    return parsed.port === "6543" || parsed.searchParams.get("pgbouncer") === "true";
+  } catch {
+    return false;
+  }
+}
+
 interface ProviderCredentialFlags {
   supabaseDbUrl?: string;
   supabaseDirectUrl?: string;
@@ -620,6 +629,17 @@ Options:
       stopOnCancel(backendFramework);
   }
 
+  let shownCredentialPrivacyNote = false;
+  const showCredentialPrivacyNote = () => {
+    if (shownCredentialPrivacyNote) return;
+    shownCredentialPrivacyNote = true;
+    console.log(
+      pc.dim(
+        "  🔒 Privacy note: qwykz is not taking or transmitting your credentials — they are loaded locally into your project's .env files only (never .env.example, .qwykz-manifest.json, or AGENTS.md) for better UX and AI-assisted development.",
+      ),
+    );
+  };
+
   let dbTarget = "local";
   let supabaseDbUrl = providerCredFlags.supabaseDbUrl;
   let supabaseDirectUrl = providerCredFlags.supabaseDirectUrl;
@@ -637,9 +657,9 @@ Options:
 
     if (dbTarget === "supabase") {
       if (!supabaseDbUrl) {
-        const dbUrlAnswer = await text({
-          message: "Supabase DATABASE_URL (optional, press Enter to use placeholders):",
-          placeholder: "postgresql://postgres.[ref]:[password]@aws-0-region.pooler.supabase.com:5432/postgres",
+        showCredentialPrivacyNote();
+        const dbUrlAnswer = await password({
+          message: "Supabase DATABASE_URL (optional — Session Pooler :5432 recommended for IPv4; press Enter to skip):",
           validate(value) {
             if (value && value.trim() && !isValidPostgresUrl(value)) {
               return "Enter a valid postgres:// or postgresql:// URL, or leave blank.";
@@ -651,18 +671,26 @@ Options:
         if (trimmed) supabaseDbUrl = trimmed;
       }
       if (supabaseDbUrl && !supabaseDirectUrl) {
-        const directUrlAnswer = await text({
-          message: "Supabase DIRECT_URL (optional, press Enter to reuse DATABASE_URL):",
-          placeholder: "postgresql://postgres.[ref]:[password]@aws-0-region.pooler.supabase.com:5432/postgres",
-          validate(value) {
-            if (value && value.trim() && !isValidPostgresUrl(value)) {
-              return "Enter a valid postgres:// or postgresql:// URL, or leave blank.";
-            }
-          },
-        });
-        stopOnCancel(directUrlAnswer);
-        const trimmed = typeof directUrlAnswer === "string" ? directUrlAnswer.trim() : "";
-        if (trimmed) supabaseDirectUrl = trimmed;
+        if (isSupabaseTransactionPoolerUrl(supabaseDbUrl)) {
+          showCredentialPrivacyNote();
+          const directUrlAnswer = await password({
+            message: "Supabase DIRECT_URL (optional — use IPv4 Session Pooler :5432 on IPv4 networks; db.<ref>.supabase.co is IPv6-only):",
+            validate(value) {
+              if (value && value.trim() && !isValidPostgresUrl(value)) {
+                return "Enter a valid postgres:// or postgresql:// URL, or leave blank.";
+              }
+            },
+          });
+          stopOnCancel(directUrlAnswer);
+          const trimmed = typeof directUrlAnswer === "string" ? directUrlAnswer.trim() : "";
+          if (trimmed) supabaseDirectUrl = trimmed;
+        } else {
+          console.log(
+            pc.dim(
+              "  ℹ️  Reusing your Supabase Session Pooler URL for DIRECT_URL as well (IPv4-compatible for Prisma migrations).",
+            ),
+          );
+        }
       }
     }
   }
@@ -711,6 +739,9 @@ Options:
   let clerkSecretKey = providerCredFlags.clerkSecretKey;
 
   if (authTarget === "supabase") {
+    if (!supabaseUrl || !supabaseAnonKey) {
+      showCredentialPrivacyNote();
+    }
     if (!supabaseUrl) {
       const urlAnswer = await text({
         message: "Supabase Project URL (optional, press Enter to use placeholder):",
@@ -734,6 +765,9 @@ Options:
       if (trimmed) supabaseAnonKey = trimmed;
     }
   } else if (authTarget === "clerk") {
+    if (!clerkPublishableKey || (!isStandaloneSpa && !clerkSecretKey)) {
+      showCredentialPrivacyNote();
+    }
     if (!clerkPublishableKey) {
       const pubAnswer = await text({
         message: "Clerk Publishable Key (optional, press Enter to use placeholder):",

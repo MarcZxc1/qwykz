@@ -22,12 +22,17 @@ Improve interactive and CLI scaffolding UX when selecting **Supabase** (database
 
 ### Interactive Prompts
 
-- **`dbTarget === "supabase"`**: prompts for optional `Supabase DATABASE_URL` (`postgres://` or `postgresql://`) and, when supplied, optional `Supabase DIRECT_URL` (defaults to `DATABASE_URL`). Leaving blank retains safe placeholders.
+- **Privacy & Transparency Notice**: Before the first managed provider credential prompt (Supabase DB, Supabase Auth, or Clerk Auth), `qwykz` prints a concise notice clarifying that credentials are never collected or transmitted — they are written locally into the project's `.env` files only (never `.env.example`, `.qwykz-manifest.json`, or `AGENTS.md`) for smoother setup UX and AI-assisted development.
+- **`dbTarget === "supabase"`**: prompts for optional masked `Supabase DATABASE_URL` (`postgres://` or `postgresql://`, recommending the IPv4 Session Pooler on port `5432`).
+  - When a Session Pooler URL (`*.pooler.supabase.com:5432` without `pgbouncer=true`) is supplied, `qwykz` automatically reuses it for `DIRECT_URL` and skips the `DIRECT_URL` prompt to avoid Supabase's IPv6-only `db.<ref>.supabase.co` connection trap on IPv4 networks.
+  - When a Transaction Pooler URL (port `6543` or `?pgbouncer=true`) is supplied, `qwykz` prompts for an optional masked `Supabase DIRECT_URL` with an IPv4 Session Pooler hint.
+  - Leaving blank retains safe placeholders.
 - **`authTarget === "supabase"`**: prompts for optional `Supabase Project URL` (`https://...`) and masked `Supabase Anon Key`. Leaving blank retains safe placeholders.
 - **`authTarget === "clerk"`**: prompts for optional `Clerk Publishable Key` and (for non-SPA stacks) masked `Clerk Secret Key`. Leaving blank retains safe placeholders.
 - **Admin provisioning (`--admin` on `authTarget === "supabase"` or `authTarget === "clerk"` for Express/Hono/Elysia standalone or monorepo)**:
   - Prompts for required `Admin account email`, masked `Admin account password` (min 8 chars), and masked `Confirm admin account password` (same UX as local auth).
   - Automatic provisioning during setup runs when provider credentials are populated (`SUPABASE_URL` + `SUPABASE_ANON_KEY` for Supabase; `CLERK_SECRET_KEY` for Clerk).
+- **Diagnostics**: If `bun run db:push` fails with Prisma `P1001` against `db.<ref>.supabase.co`, CLI error suggestions explicitly advise switching `DIRECT_URL` to the IPv4 Session Pooler URL (`*.pooler.supabase.com:5432`).
 
 ## 3. Managed Auth Admin Provisioning Contract (`scripts/provision-admin.ts`)
 

@@ -690,4 +690,63 @@ describe("opt-in Admin module", () => {
     expect(stdout).not.toContain(dryRunAnonKey);
     expect(stdout).not.toContain(dryRunDbToken);
   });
+
+  it("shows a local-only privacy notice, masks Supabase DB URLs, skips DIRECT_URL for Session Pooler, and surfaces IPv6 P1001 hints", async () => {
+    for (const poolerMode of ["session", "transaction"] as const) {
+      const child = Bun.spawn(["bun", "-e", `
+        import { mock, expect } from "bun:test";
+        process.argv.push("--ci", "none");
+        const mode = ${JSON.stringify(poolerMode)};
+        const dbToken = ["fixture", "supa", "token"].join("-");
+        const sessionUrl = "postgresql://postgres:" + dbToken + "@aws-0-region.pooler.example.invalid:5432/postgres";
+        const txUrl = "postgresql://postgres:" + dbToken + "@aws-0-region.pooler.example.invalid:6543/postgres?pgbouncer=true";
+        const selections = ["custom", "backend", "express", "supabase", "supabase", "none", "standard"];
+        const texts = ["supa-ux-app", "https://demo.example.invalid"];
+        const confirms = [false, false, false, false]; // zod, helmet, cors, includeAdmin
+        const passwordAnswers = mode === "session"
+          ? [sessionUrl, "anon-key-demo"]
+          : [txUrl, sessionUrl, "anon-key-demo"];
+        const password = mock(async () => passwordAnswers.shift());
+        mock.module("@clack/prompts", () => ({
+          text: async () => texts.shift(),
+          select: async () => selections.shift(),
+          confirm: async () => confirms.shift(),
+          password,
+          intro() {}, outro() {}, cancel() {}, isCancel: () => false,
+        }));
+        const { promptForProjectOptions } = await import("./src/prompts");
+        const result = await promptForProjectOptions();
+        if (mode === "session") {
+          expect(password).toHaveBeenCalledTimes(2);
+          expect(result.supabaseDbUrl).toBe(sessionUrl);
+          expect(result.supabaseDirectUrl).toBeUndefined();
+        } else {
+          expect(password).toHaveBeenCalledTimes(3);
+          expect(result.supabaseDbUrl).toBe(txUrl);
+          expect(result.supabaseDirectUrl).toBe(sessionUrl);
+        }
+      `], { stderr: "pipe", stdout: "pipe" });
+      const [code, stdout, stderr] = await Promise.all([
+        child.exited,
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+      ]);
+      if (code !== 0) throw new Error(`Mode ${poolerMode} failed:\n${stderr}`);
+      expect(stdout).toContain("Privacy note:");
+      expect(stdout).toContain(".env");
+      expect(stdout).toContain("AI-assisted development");
+      // Privacy note should only be printed once per session even when both DB and Auth are Supabase
+      expect(stdout.match(/Privacy note:/g)?.length).toBe(1);
+    }
+
+    const { formatCommandFailure } = await import("../src/cli");
+    const formatted = formatCommandFailure(
+      ["bun", "run", "db:push"],
+      1,
+      "Error: P1001: Can't reach database server at `db.demo.supabase.co:5432`",
+    );
+    expect(formatted).toContain("IPv6");
+    expect(formatted).toContain("Session Pooler");
+    expect(formatted).not.toContain("npm registry access");
+  });
 });
