@@ -11,7 +11,11 @@ import {
 import pc from "picocolors";
 import { resolve } from "node:path";
 import { readFileSync } from "node:fs";
-import { getAdminOptionError, supportsLocalAdminProvisioning } from "./generator/admin-module";
+import {
+  canRunAutomaticAdminProvisioning,
+  getAdminOptionError,
+  supportsAdminProvisioning,
+} from "./generator/admin-module";
 import { registry } from "./plugins/registry";
 import type {
   AuthTarget,
@@ -95,6 +99,74 @@ function isValidAdminEmail(value: string): boolean {
   return ADMIN_EMAIL_PATTERN.test(value.trim());
 }
 
+function isValidPostgresUrl(value: string): boolean {
+  const trimmed = value.trim();
+  if (!/^postgres(ql)?:\/\//i.test(trimmed)) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return Boolean(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
+function isValidHttpUrl(value: string): boolean {
+  const trimmed = value.trim();
+  if (!/^https?:\/\//i.test(trimmed)) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return Boolean(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
+interface ProviderCredentialFlags {
+  supabaseDbUrl?: string;
+  supabaseDirectUrl?: string;
+  supabaseUrl?: string;
+  supabaseAnonKey?: string;
+  clerkPublishableKey?: string;
+  clerkSecretKey?: string;
+}
+
+function parseProviderCredentialFlags(): ProviderCredentialFlags {
+  const readTrimmed = (flag: string, envKey: string): string | undefined => {
+    const raw = getFlagValue(flag) ?? process.env[envKey];
+    const cleaned = raw?.trim();
+    return cleaned ? cleaned : undefined;
+  };
+
+  const supabaseDbUrl = readTrimmed("--supabase-db-url", "QWYKZ_SUPABASE_DB_URL");
+  const supabaseDirectUrl = readTrimmed("--supabase-direct-url", "QWYKZ_SUPABASE_DIRECT_URL");
+  const supabaseUrl = readTrimmed("--supabase-url", "QWYKZ_SUPABASE_URL");
+  const supabaseAnonKey = readTrimmed("--supabase-anon-key", "QWYKZ_SUPABASE_ANON_KEY");
+  const clerkPublishableKey = readTrimmed("--clerk-publishable-key", "QWYKZ_CLERK_PUBLISHABLE_KEY");
+  const clerkSecretKey = readTrimmed("--clerk-secret-key", "QWYKZ_CLERK_SECRET_KEY");
+
+  if (supabaseDbUrl && !isValidPostgresUrl(supabaseDbUrl)) {
+    console.error(pc.red("Error: Invalid --supabase-db-url. Expected a postgres:// or postgresql:// connection URL."));
+    process.exit(1);
+  }
+  if (supabaseDirectUrl && !isValidPostgresUrl(supabaseDirectUrl)) {
+    console.error(pc.red("Error: Invalid --supabase-direct-url. Expected a postgres:// or postgresql:// connection URL."));
+    process.exit(1);
+  }
+  if (supabaseUrl && !isValidHttpUrl(supabaseUrl)) {
+    console.error(pc.red("Error: Invalid --supabase-url. Expected an https:// or http:// Supabase project URL."));
+    process.exit(1);
+  }
+
+  return {
+    ...(supabaseDbUrl ? { supabaseDbUrl } : {}),
+    ...(supabaseDirectUrl ? { supabaseDirectUrl } : {}),
+    ...(supabaseUrl ? { supabaseUrl } : {}),
+    ...(supabaseAnonKey ? { supabaseAnonKey } : {}),
+    ...(clerkPublishableKey ? { clerkPublishableKey } : {}),
+    ...(clerkSecretKey ? { clerkSecretKey } : {}),
+  };
+}
+
 function parseAdminCredentialFlags(adminEnabled: boolean): { adminEmail?: string; adminPassword?: string } {
   const emailFlag = getFlagValue("--admin-email");
   const passwordFlag = getFlagValue("--admin-password");
@@ -135,7 +207,7 @@ async function promptForAdmin(options: ProjectOptions): Promise<ProjectOptions> 
   if (!includeAdmin) return options;
 
   const enabledOptions: ProjectOptions = { ...options, adminModule: true };
-  if (getAdminOptionError(enabledOptions) || !supportsLocalAdminProvisioning(enabledOptions)) {
+  if (getAdminOptionError(enabledOptions) || !supportsAdminProvisioning(enabledOptions)) {
     return enabledOptions;
   }
 
@@ -231,6 +303,12 @@ Options:
   --admin                    Add admin module with role-protected management endpoints
   --admin-email <email>      Initial admin email for provisioning (with --admin)
   --admin-password <pass>    Initial admin password, min 8 chars (or QWYKZ_ADMIN_PASSWORD)
+  --supabase-db-url <url>    Supabase PostgreSQL DATABASE_URL (or QWYKZ_SUPABASE_DB_URL)
+  --supabase-direct-url <u>  Supabase DIRECT_URL for migrations (or QWYKZ_SUPABASE_DIRECT_URL)
+  --supabase-url <url>       Supabase project URL for auth (or QWYKZ_SUPABASE_URL)
+  --supabase-anon-key <key>  Supabase anon key for auth (or QWYKZ_SUPABASE_ANON_KEY)
+  --clerk-publishable-key <k> Clerk publishable key (or QWYKZ_CLERK_PUBLISHABLE_KEY)
+  --clerk-secret-key <key>   Clerk secret key (or QWYKZ_CLERK_SECRET_KEY)
   --dry-run                  Preview generated files without touching disk
   --show-diff                Show full file diffs in dry-run mode
   --strict                   Print package policy rationale for all added packages
@@ -251,6 +329,7 @@ Options:
   }
 
   const ciFlag = parseCiFlag();
+  const providerCredFlags = parseProviderCredentialFlags();
   const presetArg = getFlagValue("--preset");
   if (presetArg) {
     const { resolvePresetOptions } = await import("./presets");
@@ -271,6 +350,7 @@ Options:
       deploymentTarget: getFlagValue("--deploy"),
       learn: isLearnMode,
       adminModule: isAdminModule || hasAdminCreds,
+      ...providerCredFlags,
       ...(adminCreds.adminEmail ? { adminEmail: adminCreds.adminEmail } : {}),
       ...(adminCreds.adminPassword ? { adminPassword: adminCreds.adminPassword } : {}),
       ...(ciFlag ? { ciTarget: ciFlag } : {}),
@@ -348,6 +428,7 @@ Options:
       deploymentTarget,
       learn: isLearnMode,
       adminModule: isAdminModule || hasAdminCreds,
+      ...providerCredFlags,
       ...(adminCreds.adminEmail ? { adminEmail: adminCreds.adminEmail } : {}),
       ...(adminCreds.adminPassword ? { adminPassword: adminCreds.adminPassword } : {}),
       ...(ciFlag ? { ciTarget: ciFlag } : {}),
@@ -460,6 +541,7 @@ Options:
       ...(isExperimental ? { experimental: true } : {}),
       deploymentTarget: getFlagValue("--deploy"),
       learn: isLearnSelected,
+      ...providerCredFlags,
       ...(ciTarget !== "none" ? { ciTarget } : {}),
     });
 
@@ -539,6 +621,8 @@ Options:
   }
 
   let dbTarget = "local";
+  let supabaseDbUrl = providerCredFlags.supabaseDbUrl;
+  let supabaseDirectUrl = providerCredFlags.supabaseDirectUrl;
   if (framework !== "react" && framework !== "vue") {
     dbTarget = await select({
       message: "Select your PostgreSQL environment target:",
@@ -550,6 +634,37 @@ Options:
       ],
     }) as string;
     stopOnCancel(dbTarget);
+
+    if (dbTarget === "supabase") {
+      if (!supabaseDbUrl) {
+        const dbUrlAnswer = await text({
+          message: "Supabase DATABASE_URL (optional, press Enter to use placeholders):",
+          placeholder: "postgresql://postgres.[ref]:[password]@aws-0-region.pooler.supabase.com:5432/postgres",
+          validate(value) {
+            if (value && value.trim() && !isValidPostgresUrl(value)) {
+              return "Enter a valid postgres:// or postgresql:// URL, or leave blank.";
+            }
+          },
+        });
+        stopOnCancel(dbUrlAnswer);
+        const trimmed = typeof dbUrlAnswer === "string" ? dbUrlAnswer.trim() : "";
+        if (trimmed) supabaseDbUrl = trimmed;
+      }
+      if (supabaseDbUrl && !supabaseDirectUrl) {
+        const directUrlAnswer = await text({
+          message: "Supabase DIRECT_URL (optional, press Enter to reuse DATABASE_URL):",
+          placeholder: "postgresql://postgres.[ref]:[password]@aws-0-region.pooler.supabase.com:5432/postgres",
+          validate(value) {
+            if (value && value.trim() && !isValidPostgresUrl(value)) {
+              return "Enter a valid postgres:// or postgresql:// URL, or leave blank.";
+            }
+          },
+        });
+        stopOnCancel(directUrlAnswer);
+        const trimmed = typeof directUrlAnswer === "string" ? directUrlAnswer.trim() : "";
+        if (trimmed) supabaseDirectUrl = trimmed;
+      }
+    }
   }
 
   const targetBackend = framework === "monorepo" ? backendFramework : framework;
@@ -588,6 +703,54 @@ Options:
       initialValue: projectType === "frontend" ? "supabase" : "local",
     });
     stopOnCancel(authTarget);
+  }
+
+  let supabaseUrl = providerCredFlags.supabaseUrl;
+  let supabaseAnonKey = providerCredFlags.supabaseAnonKey;
+  let clerkPublishableKey = providerCredFlags.clerkPublishableKey;
+  let clerkSecretKey = providerCredFlags.clerkSecretKey;
+
+  if (authTarget === "supabase") {
+    if (!supabaseUrl) {
+      const urlAnswer = await text({
+        message: "Supabase Project URL (optional, press Enter to use placeholder):",
+        placeholder: "https://your-project.supabase.co",
+        validate(value) {
+          if (value && value.trim() && !isValidHttpUrl(value)) {
+            return "Enter a valid https:// or http:// URL, or leave blank.";
+          }
+        },
+      });
+      stopOnCancel(urlAnswer);
+      const trimmed = typeof urlAnswer === "string" ? urlAnswer.trim() : "";
+      if (trimmed) supabaseUrl = trimmed;
+    }
+    if (!supabaseAnonKey) {
+      const anonAnswer = await password({
+        message: "Supabase Anon Key (optional, press Enter to use placeholder):",
+      });
+      stopOnCancel(anonAnswer);
+      const trimmed = typeof anonAnswer === "string" ? anonAnswer.trim() : "";
+      if (trimmed) supabaseAnonKey = trimmed;
+    }
+  } else if (authTarget === "clerk") {
+    if (!clerkPublishableKey) {
+      const pubAnswer = await text({
+        message: "Clerk Publishable Key (optional, press Enter to use placeholder):",
+        placeholder: "pk_test_...",
+      });
+      stopOnCancel(pubAnswer);
+      const trimmed = typeof pubAnswer === "string" ? pubAnswer.trim() : "";
+      if (trimmed) clerkPublishableKey = trimmed;
+    }
+    if (!isStandaloneSpa && !clerkSecretKey) {
+      const secretAnswer = await password({
+        message: "Clerk Secret Key (optional, press Enter to use placeholder):",
+      });
+      stopOnCancel(secretAnswer);
+      const trimmed = typeof secretAnswer === "string" ? secretAnswer.trim() : "";
+      if (trimmed) clerkSecretKey = trimmed;
+    }
   }
 
   const supportsUpstash = ["express", "hono", "elysia"].includes(targetBackend as string);
@@ -704,6 +867,12 @@ Options:
     extraPackages,
     frontendFramework,
     backendFramework,
+    ...(supabaseDbUrl ? { supabaseDbUrl } : {}),
+    ...(supabaseDirectUrl ? { supabaseDirectUrl } : {}),
+    ...(supabaseUrl ? { supabaseUrl } : {}),
+    ...(supabaseAnonKey ? { supabaseAnonKey } : {}),
+    ...(clerkPublishableKey ? { clerkPublishableKey } : {}),
+    ...(clerkSecretKey ? { clerkSecretKey } : {}),
     dbPort: Math.floor(Math.random() * 1000) + 54000,
     redisPort: Math.floor(Math.random() * 1000) + 63000,
     dryRun: isDryRun,
@@ -721,7 +890,10 @@ export async function promptForAutomaticSetup(options: ProjectOptions) {
   // In non-interactive mode or learn mode, skip setup commands (user runs milestones manually)
   if (isNonInteractive || options.learn) return false;
 
-  if (options.dbTarget === "supabase" || options.dbTarget === "neon") {
+  if (options.dbTarget === "neon") {
+    return false;
+  }
+  if (options.dbTarget === "supabase" && !options.supabaseDbUrl) {
     return false;
   }
 
@@ -755,8 +927,8 @@ function getProvisionCommand(options: ProjectOptions): string | undefined {
 }
 
 function formatAdminNote(options: ProjectOptions, setupRan: boolean): string {
-  if (!options.adminModule || !supportsLocalAdminProvisioning(options)) return "";
-  if (setupRan && options.adminEmail) {
+  if (!options.adminModule || !supportsAdminProvisioning(options)) return "";
+  if (setupRan && canRunAutomaticAdminProvisioning(options)) {
     return `\n\n🔐 Initial admin account provisioned for ${options.adminEmail}.`;
   }
   const cmd = getProvisionCommand(options);
@@ -764,6 +936,18 @@ function formatAdminNote(options: ProjectOptions, setupRan: boolean): string {
   const dirHint = options.framework === "monorepo" ? " (inside backend/)" : "";
   const emailHint = options.adminEmail ?? "admin@example.com";
   return `\n\n🔐 Admin provisioning${dirHint}:\n  QWYKZ_ADMIN_EMAIL="${emailHint}" QWYKZ_ADMIN_PASSWORD="<your-password>" ${cmd}`;
+}
+
+function hasPendingProviderPlaceholders(options: ProjectOptions): boolean {
+  const isSpa = options.framework === "react" || options.framework === "vue";
+  const missingDb =
+    (!isSpa && options.dbTarget === "neon") ||
+    (!isSpa && options.dbTarget === "supabase" && !options.supabaseDbUrl);
+  const missingAuth =
+    (options.authTarget === "supabase" && (!options.supabaseUrl || !options.supabaseAnonKey)) ||
+    (options.authTarget === "clerk" && (!options.clerkPublishableKey || (!isSpa && !options.clerkSecretKey)));
+  const missingCache = !isSpa && options.cachingTarget === "upstash";
+  return missingDb || missingAuth || missingCache;
 }
 
 export function showSuccess(options: ProjectOptions, setupRan = false) {
@@ -789,7 +973,7 @@ Remember: You learn by building with your own hands. Work milestone by milestone
   if (options.framework === "monorepo") {
     const backendFramework = options.backendFramework!;
     let envInstructions = "";
-    if (options.dbTarget === "supabase" || options.authTarget !== "local") {
+    if (hasPendingProviderPlaceholders(options)) {
       envInstructions = `⚠️  ACTION REQUIRED:
 1. Open "${options.projectName}/backend/.env"
 2. Replace the placeholders with your database/auth credentials.
@@ -853,7 +1037,7 @@ Automated One-liner:
       langOneLiner = "cargo install sqlx-cli && sqlx database create && sqlx migrate run && cargo build && cargo run";
     }
     let providers: string[] = [];
-    if (options.dbTarget === "supabase") providers.push("Supabase");
+    if (options.dbTarget === "supabase" && !options.supabaseDbUrl) providers.push("Supabase");
     if (options.dbTarget === "neon") providers.push("Neon Serverless Postgres");
     if (options.cachingTarget === "upstash") providers.push("Upstash Redis");
     
@@ -880,7 +1064,7 @@ Automated One-liner:
     const providerName = options.authTarget === "clerk" ? "Clerk" : "Supabase";
     let envInstructions = "";
     
-    if (options.authTarget !== "local") {
+    if (hasPendingProviderPlaceholders(options)) {
       envInstructions = `⚠️  ACTION REQUIRED:
 1. Open "${options.projectName}/.env"
 2. Replace the placeholders with your ${providerName} credentials
@@ -924,8 +1108,14 @@ Automated One-liner:
   const dockerOneLiner = hasDocker ? "docker compose up -d && " : "";
 
   let nodeProviders: string[] = [];
-  if (options.dbTarget === "supabase") nodeProviders.push("Supabase");
+  if (options.dbTarget === "supabase" && !options.supabaseDbUrl) nodeProviders.push("Supabase");
   if (options.dbTarget === "neon") nodeProviders.push("Neon Serverless Postgres");
+  if (options.authTarget === "supabase" && (!options.supabaseUrl || !options.supabaseAnonKey)) {
+    if (!nodeProviders.includes("Supabase")) nodeProviders.push("Supabase Auth");
+  }
+  if (options.authTarget === "clerk" && (!options.clerkPublishableKey || !options.clerkSecretKey)) {
+    nodeProviders.push("Clerk");
+  }
   if (options.cachingTarget === "upstash") nodeProviders.push("Upstash Redis");
 
   if (nodeProviders.length > 0) {

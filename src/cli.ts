@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { buildScaffoldPlan, writePlan } from "./generator";
-import { supportsLocalAdminProvisioning } from "./generator/admin-module";
+import { canRunAutomaticAdminProvisioning } from "./generator/admin-module";
 import { renderDryRun, renderPackageAudit } from "./dry-run";
 import { getProjectCapability } from "./capability/matrix";
 import {
@@ -161,12 +161,7 @@ async function provisionInitialAdmin(
   options: Awaited<ReturnType<typeof promptForProjectOptions>>,
   s: any,
 ) {
-  if (
-    !options.adminModule ||
-    !options.adminEmail ||
-    !options.adminPassword ||
-    !supportsLocalAdminProvisioning(options)
-  ) {
+  if (!canRunAutomaticAdminProvisioning(options)) {
     return;
   }
 
@@ -198,8 +193,8 @@ async function provisionInitialAdmin(
 
   s.message(`🔐 Provisioning initial admin account (${options.adminEmail})...`);
   await runCommand(command, cwd, false, {
-    QWYKZ_ADMIN_EMAIL: options.adminEmail,
-    QWYKZ_ADMIN_PASSWORD: options.adminPassword,
+    QWYKZ_ADMIN_EMAIL: options.adminEmail!,
+    QWYKZ_ADMIN_PASSWORD: options.adminPassword!,
   });
 }
 

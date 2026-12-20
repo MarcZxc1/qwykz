@@ -4,6 +4,7 @@ import { readTemplate } from "../template-engine";
 import type { Framework, ProjectOptions } from "../types";
 
 const BACKENDS = new Set(["express", "hono", "elysia", "python", "go", "rust", "laravel"]);
+const NODE_BACKENDS = new Set(["express", "hono", "elysia"]);
 const FRONTENDS = new Set(["react", "vue"]);
 
 function replaceOnce(source: string, search: string, replacement: string, file: string): string {
@@ -103,6 +104,10 @@ async function addNodeAdmin(
   } else {
     await writeTemplate(targetDir, "scripts/enroll-admin-user.ts", "admin/prisma/enroll-admin-user.ts");
     packageJson.scripts["admin:enroll"] = "bun run scripts/enroll-admin-user.ts";
+    if (authTarget === "supabase") {
+      await writeTemplate(targetDir, "scripts/provision-admin.ts", "express/provision-admin.supabase.ts");
+      packageJson.scripts["admin:provision"] = "bun run scripts/provision-admin.ts";
+    }
   }
   await writeFile(packagePath, `${JSON.stringify(packageJson, null, 2)}\n`);
 }
@@ -264,6 +269,28 @@ export function supportsLocalAdminProvisioning(options: ProjectOptions): boolean
     return true;
   }
   return false;
+}
+
+export function supportsSupabaseAdminProvisioning(options: ProjectOptions): boolean {
+  if (options.authTarget !== "supabase") return false;
+  if (NODE_BACKENDS.has(options.framework)) return true;
+  if (options.framework === "monorepo" && options.backendFramework && NODE_BACKENDS.has(options.backendFramework)) {
+    return true;
+  }
+  return false;
+}
+
+export function supportsAdminProvisioning(options: ProjectOptions): boolean {
+  return supportsLocalAdminProvisioning(options) || supportsSupabaseAdminProvisioning(options);
+}
+
+export function canRunAutomaticAdminProvisioning(options: ProjectOptions): boolean {
+  if (!options.adminModule || !options.adminEmail || !options.adminPassword) return false;
+  if (!supportsAdminProvisioning(options)) return false;
+  if (options.authTarget === "supabase") {
+    return Boolean(options.supabaseUrl && options.supabaseAnonKey);
+  }
+  return true;
 }
 
 export function getAdminOptionError(options: ProjectOptions): string | undefined {

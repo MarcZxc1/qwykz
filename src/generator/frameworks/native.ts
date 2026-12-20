@@ -6,7 +6,7 @@ import {
   generateDbPassword,
   generateJwtSecret,
 } from "../shared/files";
-import { resolveBackendPort, resolveDockerCompose, resolveEnvFile } from "../shared/runtime";
+import { extractEnvCredentials, resolveBackendPort, resolveDockerCompose, resolveEnvFile } from "../shared/runtime";
 
 export async function generatePythonProject(options: ProjectOptions, rootDir = process.cwd()) {
   const targetDir = join(rootDir, options.projectName);
@@ -20,7 +20,7 @@ export async function generatePythonProject(options: ProjectOptions, rootDir = p
 
   const jwtSecret = generateJwtSecret();
   const dbPassword = generateDbPassword();
-  let envContent = await resolveEnvFile(options.dbTarget, options.projectName, jwtSecret, dbPassword, options.authTarget, options.cachingTarget, options.dbPort, options.redisPort);
+  let envContent = await resolveEnvFile(options.dbTarget, options.projectName, jwtSecret, dbPassword, options.authTarget, options.cachingTarget, options.dbPort, options.redisPort, undefined, extractEnvCredentials(options));
   envContent = envContent.replace('?schema=public', '');
 
   if (options.cachingTarget !== "none") {
@@ -51,7 +51,7 @@ export async function generateGoProject(options: ProjectOptions, rootDir = proce
 
   const jwtSecret = generateJwtSecret();
   const dbPassword = generateDbPassword();
-  let envContent = await resolveEnvFile(options.dbTarget, options.projectName, jwtSecret, dbPassword, options.authTarget, options.cachingTarget, options.dbPort, options.redisPort);
+  let envContent = await resolveEnvFile(options.dbTarget, options.projectName, jwtSecret, dbPassword, options.authTarget, options.cachingTarget, options.dbPort, options.redisPort, undefined, extractEnvCredentials(options));
   envContent = envContent.replace('?schema=public', '');
 
   if (options.cachingTarget !== "none") {
@@ -86,6 +86,7 @@ export async function generateRustProject(options: ProjectOptions, rootDir = pro
   const envContent = await resolveEnvFile(
     options.dbTarget, options.projectName, jwtSecret, dbPassword, options.authTarget,
     options.cachingTarget, options.dbPort, options.redisPort, resolveBackendPort("rust"),
+    extractEnvCredentials(options),
   );
 
   if (options.cachingTarget !== "none") {

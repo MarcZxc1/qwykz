@@ -1,5 +1,29 @@
 import { injectVariables, readTemplate } from "../../template-engine";
-import type { AuthTarget, CachingTarget, DbTarget, ExtraPackage } from "../../types";
+import type { AuthTarget, CachingTarget, DbTarget, ExtraPackage, ProjectOptions } from "../../types";
+
+export interface EnvCredentials {
+  supabaseDbUrl?: string;
+  supabaseDirectUrl?: string;
+  supabaseUrl?: string;
+  supabaseAnonKey?: string;
+  clerkPublishableKey?: string;
+  clerkSecretKey?: string;
+}
+
+export function extractEnvCredentials(options: ProjectOptions): EnvCredentials {
+  return {
+    supabaseDbUrl: options.supabaseDbUrl,
+    supabaseDirectUrl: options.supabaseDirectUrl,
+    supabaseUrl: options.supabaseUrl,
+    supabaseAnonKey: options.supabaseAnonKey,
+    clerkPublishableKey: options.clerkPublishableKey,
+    clerkSecretKey: options.clerkSecretKey,
+  };
+}
+
+export function formatEnvValue(value: string): string {
+  return JSON.stringify(value.replace(/[\r\n]/g, ""));
+}
 
 export function resolveBackendPort(framework?: string): number {
   if (framework === "laravel" || framework === "python") return 8000;
@@ -17,6 +41,7 @@ export async function resolveEnvFile(
   dbPort: number = 54320,
   redisPort: number = 63790,
   appPort: number = resolveBackendPort(),
+  credentials?: EnvCredentials,
 ): Promise<string> {
   const variantMap: Record<string, string> = {
     supabase: "express/env.supabase.txt",
@@ -30,9 +55,13 @@ export async function resolveEnvFile(
 
   let authVars = "";
   if (authTarget === "clerk") {
-    authVars = `\n# Clerk Auth\nCLERK_PUBLISHABLE_KEY="YOUR_CLERK_PUBLISHABLE_KEY"\nCLERK_SECRET_KEY="YOUR_CLERK_SECRET_KEY"\n`;
+    const publishableKey = credentials?.clerkPublishableKey || "YOUR_CLERK_PUBLISHABLE_KEY";
+    const secretKey = credentials?.clerkSecretKey || "YOUR_CLERK_SECRET_KEY";
+    authVars = `\n# Clerk Auth\nCLERK_PUBLISHABLE_KEY=${formatEnvValue(publishableKey)}\nCLERK_SECRET_KEY=${formatEnvValue(secretKey)}\n`;
   } else if (authTarget === "supabase") {
-    authVars = `\n# Supabase Auth\nSUPABASE_URL="https://your-project.supabase.co"\nSUPABASE_ANON_KEY="your-anon-key"\n`;
+    const supabaseUrl = credentials?.supabaseUrl || "https://your-project.supabase.co";
+    const supabaseAnonKey = credentials?.supabaseAnonKey || "your-anon-key";
+    authVars = `\n# Supabase Auth\nSUPABASE_URL=${formatEnvValue(supabaseUrl)}\nSUPABASE_ANON_KEY=${formatEnvValue(supabaseAnonKey)}\n`;
   }
 
   let cachingVars = "";
@@ -42,7 +71,19 @@ export async function resolveEnvFile(
     cachingVars = `\n# Upstash Redis\nUPSTASH_REDIS_REST_URL="https://your-endpoint.upstash.io"\nUPSTASH_REDIS_REST_TOKEN="your-token"\n`;
   }
 
-  if (dbTarget === "supabase" || dbTarget === "neon") {
+  if (dbTarget === "supabase") {
+    let rendered = injectVariables(raw, serverVars);
+    if (credentials?.supabaseDbUrl) {
+      rendered = rendered.replace(/^DATABASE_URL=.*$/m, `DATABASE_URL=${formatEnvValue(credentials.supabaseDbUrl)}`);
+    }
+    const directUrl = credentials?.supabaseDirectUrl || credentials?.supabaseDbUrl;
+    if (directUrl) {
+      rendered = rendered.replace(/^DIRECT_URL=.*$/m, `DIRECT_URL=${formatEnvValue(directUrl)}`);
+    }
+    return rendered + authVars + cachingVars;
+  }
+
+  if (dbTarget === "neon") {
     return injectVariables(raw, serverVars) + authVars + cachingVars;
   }
 

@@ -11,6 +11,7 @@ import {
   writeJson,
 } from "../shared/files";
 import {
+  extractEnvCredentials,
   resolveDockerCompose,
   resolveEnvFile,
   resolvePrismaClient,
@@ -65,7 +66,9 @@ export async function generateExpressProject(options: ProjectOptions, rootDir = 
       options.authTarget,
       options.cachingTarget,
       options.dbPort,
-      options.redisPort
+      options.redisPort,
+      undefined,
+      extractEnvCredentials(options),
     ),
     resolvePrismaClient(options.dbTarget),
     resolveServerSource(options.extraPackages, "express", options.authTarget),
@@ -150,7 +153,7 @@ export async function generateHonoProject(options: ProjectOptions, rootDir = pro
     readTemplate("express/schema.prisma"),
     readTemplate("express/prisma.config.ts"),
     readTemplate("express/tsconfig.json"),
-    resolveEnvFile(options.dbTarget, options.projectName, jwtSecret, dbPassword, options.authTarget, options.cachingTarget, options.dbPort, options.redisPort),
+    resolveEnvFile(options.dbTarget, options.projectName, jwtSecret, dbPassword, options.authTarget, options.cachingTarget, options.dbPort, options.redisPort, undefined, extractEnvCredentials(options)),
     resolvePrismaClient(options.dbTarget),
     resolveServerSource(options.extraPackages, "hono", options.authTarget),
     readTemplate("hono/error.middleware.ts"),
@@ -233,7 +236,7 @@ export async function generateElysiaProject(options: ProjectOptions, rootDir = p
     readTemplate("express/schema.prisma"),
     readTemplate("express/prisma.config.ts"),
     readTemplate("express/tsconfig.json"),
-    resolveEnvFile(options.dbTarget, options.projectName, jwtSecret, dbPassword, options.authTarget, options.cachingTarget, options.dbPort, options.redisPort),
+    resolveEnvFile(options.dbTarget, options.projectName, jwtSecret, dbPassword, options.authTarget, options.cachingTarget, options.dbPort, options.redisPort, undefined, extractEnvCredentials(options)),
     resolvePrismaClient(options.dbTarget),
     resolveServerSource(options.extraPackages, "elysia", options.authTarget),
     readTemplate("elysia/error.middleware.ts"),

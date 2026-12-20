@@ -26,7 +26,13 @@ export interface ProjectOptions {
   extraPackages: ExtraPackage[];
   frontendFramework?: Framework;
   backendFramework?: Framework;
+  // Runtime-only managed provider credentials (written to .env, never to manifest/docs)
   supabaseDbUrl?: string;
+  supabaseDirectUrl?: string;
+  supabaseUrl?: string;
+  supabaseAnonKey?: string;
+  clerkPublishableKey?: string;
+  clerkSecretKey?: string;
   dbPort?: number;
   redisPort?: number;
   // P1: Trust & Predictability flags

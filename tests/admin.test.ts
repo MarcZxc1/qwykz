@@ -293,16 +293,25 @@ describe("opt-in Admin module", () => {
   );
 
   it.each(["clerk", "supabase", "local"] as const)(
-    "prompts admin credentials in custom-stack mode only for local auth (%s)",
+    "prompts provider credentials and admin provisioning credentials appropriately (%s)",
     async (authTarget) => {
       const child = Bun.spawn(["bun", "-e", `
         import { mock, expect } from "bun:test";
         process.argv.push("--ci", "none");
         const authTarget = ${JSON.stringify(authTarget)};
         const selections = ["custom", "backend", "express", "docker", authTarget, "none", "standard"];
-        const texts = ["custom-admin-app", "Owner@Example.com"];
+        const texts = authTarget === "supabase"
+          ? ["custom-admin-app", "https://demo.supabase.co", "Owner@Example.com"]
+          : authTarget === "clerk"
+            ? ["custom-admin-app", "pk_test_demo"]
+            : ["custom-admin-app", "Owner@Example.com"];
         const confirms = [false, false, false, true]; // zod, helmet, cors, includeAdmin
-        const password = mock(async () => "CustomPass123!");
+        const passwordAnswers = authTarget === "supabase"
+          ? ["anon-key-demo", "CustomPass123!", "CustomPass123!"]
+          : authTarget === "clerk"
+            ? ["sk_test_demo"]
+            : ["CustomPass123!", "CustomPass123!"];
+        const password = mock(async () => passwordAnswers.shift());
         mock.module("@clack/prompts", () => ({
           text: async () => texts.shift(),
           select: async () => selections.shift(),
@@ -317,14 +326,59 @@ describe("opt-in Admin module", () => {
           expect(password).toHaveBeenCalledTimes(2);
           expect(result.adminEmail).toBe("owner@example.com");
           expect(result.adminPassword).toBe("CustomPass123!");
+        } else if (authTarget === "supabase") {
+          expect(password).toHaveBeenCalledTimes(3);
+          expect(result.supabaseUrl).toBe("https://demo.supabase.co");
+          expect(result.supabaseAnonKey).toBe("anon-key-demo");
+          expect(result.adminEmail).toBe("owner@example.com");
+          expect(result.adminPassword).toBe("CustomPass123!");
         } else {
-          expect(password).toHaveBeenCalledTimes(0);
+          expect(password).toHaveBeenCalledTimes(1);
+          expect(result.clerkPublishableKey).toBe("pk_test_demo");
+          expect(result.clerkSecretKey).toBe("sk_test_demo");
           expect(result.adminEmail).toBeUndefined();
           expect(result.adminPassword).toBeUndefined();
         }
       `], { stderr: "pipe", stdout: "ignore" });
       const [code, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
       if (code !== 0) throw new Error(stderr);
+    },
+  );
+
+  it.each(["express", "hono", "elysia"] as const)(
+    "generates Supabase Auth admin:provision script without argon2 or service role key (%s)",
+    async (framework) => {
+      const dbHost = "db.example.invalid:5432/postgres";
+      const dbToken = ["fixture", "db", "cred"].join("-");
+      const testDbUrl = `postgresql://postgres:${dbToken}@${dbHost}`;
+      const testAnonKey = ["fixture", "anon", "key"].join("-");
+      const testAdminSecret = ["Fixture", "Admin", "Value", "1!"].join("-");
+      const plan = await build(framework, {
+        dbTarget: "supabase",
+        authTarget: "supabase",
+        adminModule: true,
+        supabaseDbUrl: testDbUrl,
+        supabaseUrl: "https://demo.example.invalid",
+        supabaseAnonKey: testAnonKey,
+        adminEmail: "supa-admin@example.com",
+        adminPassword: testAdminSecret,
+        recordPrompts: true,
+      });
+      const files = new Map(plan.files.map(({ path, content }) => [path, content]));
+      const provision = files.get("scripts/provision-admin.ts");
+      expect(provision).toBeDefined();
+      expect(provision).toContain("@supabase/supabase-js");
+      expect(provision).toContain("signUp");
+      expect(provision).toContain("signInWithPassword");
+      expect(provision).not.toContain("argon2");
+      expect(provision).not.toContain("SUPABASE_SERVICE_ROLE_KEY");
+      expect(files.get("package.json")).toContain('"admin:provision"');
+      expect(files.get(".env")).toContain('SUPABASE_URL="https://demo.example.invalid"');
+      expect(files.get(".env")).toContain(`SUPABASE_ANON_KEY="${testAnonKey}"`);
+      expect(files.get(".env")).toContain(`DATABASE_URL="${testDbUrl}"`);
+      expect(files.get(".qwykz-manifest.json")).not.toContain(testAnonKey);
+      expect(files.get(".qwykz-manifest.json")).not.toContain(dbToken);
+      expect(files.get(".qwykz-manifest.json")).not.toContain(testAdminSecret);
     },
   );
 
@@ -370,5 +424,153 @@ describe("opt-in Admin module", () => {
       expect(ui).toContain("Create user");
       expect(ui).toContain("POST");
     }
+  });
+
+  it("executes generated Supabase Auth provision-admin.ts for new signup and existing-user fallback", async () => {
+    const plan = await build("elysia", {
+      dbTarget: "supabase",
+      authTarget: "supabase",
+      adminModule: true,
+    });
+    const scriptContent = plan.files.find((f) => f.path === "scripts/provision-admin.ts")?.content;
+    expect(scriptContent).toBeDefined();
+
+    const tempRoot = await mkdtemp(join(tmpdir(), "qwykz-supa-prov-"));
+    try {
+      await mkdir(join(tempRoot, "scripts"), { recursive: true });
+      await mkdir(join(tempRoot, "src/lib"), { recursive: true });
+      const scriptPath = join(tempRoot, "scripts/provision-admin.ts");
+      const prismaStubPath = join(tempRoot, "src/lib/prisma.ts");
+      await writeFile(scriptPath, scriptContent!);
+      await writeFile(prismaStubPath, "export const prisma = {};\n");
+
+      for (const mode of ["signup", "existing-error", "existing-empty-identities"] as const) {
+        const child = Bun.spawn(["bun", "-e", `
+          import { mock, expect } from "bun:test";
+          const mode = ${JSON.stringify(mode)};
+          const upserts: any[] = [];
+          let disconnected = false;
+          let signInCalls = 0;
+          mock.module("@supabase/supabase-js", () => ({
+            createClient: () => ({
+              auth: {
+                signUp: async () => {
+                  if (mode === "signup") {
+                    return { data: { user: { id: "uuid-new-1", identities: [{ id: "id-1" }] }, session: { access_token: "tok" } }, error: null };
+                  }
+                  if (mode === "existing-empty-identities") {
+                    return { data: { user: { id: "uuid-fake", identities: [] }, session: null }, error: null };
+                  }
+                  return { data: { user: null, session: null }, error: { message: "User already registered" } };
+                },
+                signInWithPassword: async () => {
+                  signInCalls += 1;
+                  return { data: { user: { id: "uuid-existing-2" }, session: { access_token: "tok2" } }, error: null };
+                },
+              },
+            }),
+          }));
+          mock.module(${JSON.stringify(prismaStubPath)}, () => ({
+            prisma: {
+              user: {
+                upsert: async (args: any) => {
+                  upserts.push(args);
+                  return args.create;
+                },
+              },
+              $disconnect: async () => {
+                disconnected = true;
+              },
+            },
+          }));
+          await import(${JSON.stringify(scriptPath)});
+          expect(disconnected).toBe(true);
+          expect(upserts).toHaveLength(1);
+          const expectedId = mode === "signup" ? "uuid-new-1" : "uuid-existing-2";
+          expect(upserts[0].where).toEqual({ id: expectedId });
+          expect(upserts[0].create).toEqual({ id: expectedId, email: "admin@supa.test", name: "Admin", role: "ADMIN" });
+          expect(upserts[0].update).toEqual({ email: "admin@supa.test", role: "ADMIN" });
+          expect(signInCalls).toBe(mode === "signup" ? 0 : 1);
+        `], {
+          stderr: "pipe",
+          stdout: "pipe",
+          env: {
+            ...process.env,
+            SUPABASE_URL: "https://realproj.supabase.co",
+            SUPABASE_ANON_KEY: "real-anon-key-123",
+            QWYKZ_ADMIN_EMAIL: "Admin@Supa.Test",
+            QWYKZ_ADMIN_PASSWORD: "SupaPassword123!",
+          },
+        });
+        const [code, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+        if (code !== 0) throw new Error(`Mode ${mode} failed:\n${stderr}`);
+      }
+    } finally {
+      await rm(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("offers automatic setup for Supabase DB only when DATABASE_URL is supplied and redacts anon keys in dry-run", async () => {
+    const child = Bun.spawn(["bun", "-e", `
+      import { mock, expect } from "bun:test";
+      const confirmMock = mock(async () => true);
+      mock.module("@clack/prompts", () => ({
+        confirm: confirmMock,
+        intro() {}, outro() {}, cancel() {}, isCancel: () => false,
+        text: async () => "", select: async () => "", password: async () => "",
+      }));
+      const { promptForAutomaticSetup } = await import("./src/prompts");
+      const base = {
+        framework: "elysia",
+        projectName: "supa-auto",
+        dbTarget: "supabase",
+        authTarget: "supabase",
+        cachingTarget: "none",
+        extraPackages: [],
+      };
+      expect(await promptForAutomaticSetup(base)).toBe(false);
+      expect(confirmMock).toHaveBeenCalledTimes(0);
+
+      const autoDbUrl = "postgresql://postgres:" + ["fixture", "pw"].join("-") + "@db.example.invalid:5432/postgres";
+      expect(await promptForAutomaticSetup({ ...base, supabaseDbUrl: autoDbUrl })).toBe(true);
+      expect(confirmMock).toHaveBeenCalledTimes(1);
+    `], { stderr: "pipe", stdout: "ignore" });
+    const [code, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+    if (code !== 0) throw new Error(stderr);
+
+    const dryRunDbToken = ["fixture", "dryrun", "db"].join("-");
+    const dryRunDbUrl = `postgresql://postgres:${dryRunDbToken}@db.example.invalid:5432/postgres`;
+    const dryRunAnonKey = ["fixture", "dryrun", "anon"].join("-");
+    const dryRunProc = Bun.spawn({
+      cmd: [
+        "bun", "run", join(process.cwd(), "src/index.ts"),
+        "--yes",
+        "--dry-run",
+        "--show-diff",
+        "--name", "dry-run-supa",
+        "--framework", "monorepo",
+        "--frontend", "react",
+        "--backend", "elysia",
+        "--db", "supabase",
+        "--auth", "supabase",
+        "--supabase-db-url", dryRunDbUrl,
+        "--supabase-url", "https://demo.example.invalid",
+        "--supabase-anon-key", dryRunAnonKey,
+      ],
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...process.env, NO_COLOR: "1" },
+    });
+    const [exitCode, stdout, dryErr] = await Promise.all([
+      dryRunProc.exited,
+      new Response(dryRunProc.stdout).text(),
+      new Response(dryRunProc.stderr).text(),
+    ]);
+    if (exitCode !== 0) throw new Error(dryErr);
+    expect(stdout).toContain("SUPABASE_ANON_KEY=<redacted>");
+    expect(stdout).toContain("VITE_SUPABASE_ANON_KEY=<redacted>");
+    expect(stdout).toContain("DATABASE_URL=<redacted>");
+    expect(stdout).not.toContain(dryRunAnonKey);
+    expect(stdout).not.toContain(dryRunDbToken);
   });
 });

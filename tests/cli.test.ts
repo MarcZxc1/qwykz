@@ -680,5 +680,83 @@ describe("qwykz CLI integration", () => {
     const stderr = await new Response(proc.stderr).text();
     expect(stderr).toContain(expectedMessage);
   });
+
+  test("loads Supabase and Clerk credentials into monorepo .env files while keeping .env.example placeholder-only", async () => {
+    const supaName = "cli-supa-creds";
+    const dbCred = ["fixture", "db", "token"].join("-");
+    const supaDbUrl = `postgresql://postgres:${dbCred}@db.example.invalid:5432/postgres`;
+    const supaAnonKey = ["fixture", "anon", "token"].join("-");
+    const adminValue = ["Fixture", "Admin", "Input", "1!"].join("-");
+    const supaProc = Bun.spawn({
+      cmd: [
+        "bun", "run", CLI_PATH,
+        "--yes",
+        "--name", supaName,
+        "--framework", "monorepo",
+        "--frontend", "react",
+        "--backend", "elysia",
+        "--db", "supabase",
+        "--auth", "supabase",
+        "--admin",
+        "--supabase-db-url", supaDbUrl,
+        "--supabase-url", "https://myproj.example.invalid",
+        "--supabase-anon-key", supaAnonKey,
+        "--admin-email", "admin@myproj.invalid",
+        "--admin-password", adminValue,
+      ],
+      cwd: testDir,
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...process.env, NO_COLOR: "1" },
+    });
+
+    expect(await supaProc.exited).toBe(0);
+    const supaDir = join(testDir, supaName);
+    const backendEnv = await Bun.file(join(supaDir, "backend/.env")).text();
+    const frontendEnv = await Bun.file(join(supaDir, "frontend/.env")).text();
+    const frontendEnvExample = await Bun.file(join(supaDir, "frontend/.env.example")).text();
+    const manifest = await Bun.file(join(supaDir, ".qwykz-manifest.json")).text();
+
+    expect(backendEnv).toContain(`DATABASE_URL="${supaDbUrl}"`);
+    expect(backendEnv).toContain('SUPABASE_URL="https://myproj.example.invalid"');
+    expect(backendEnv).toContain(`SUPABASE_ANON_KEY="${supaAnonKey}"`);
+    expect(frontendEnv).toContain('VITE_SUPABASE_URL="https://myproj.example.invalid"');
+    expect(frontendEnv).toContain(`VITE_SUPABASE_ANON_KEY="${supaAnonKey}"`);
+    expect(frontendEnvExample).not.toContain(supaAnonKey);
+    expect(manifest).not.toContain(supaAnonKey);
+    expect(manifest).not.toContain(dbCred);
+    expect(manifest).not.toContain(adminValue);
+
+    const clerkName = "cli-clerk-creds";
+    const clerkPub = ["pk", "test", "fixture", "pub"].join("_");
+    const clerkSec = ["sk", "test", "fixture", "sec"].join("_");
+    const clerkProc = Bun.spawn({
+      cmd: [
+        "bun", "run", CLI_PATH,
+        "--yes",
+        "--name", clerkName,
+        "--framework", "monorepo",
+        "--frontend", "react",
+        "--backend", "express",
+        "--auth", "clerk",
+        "--clerk-publishable-key", clerkPub,
+        "--clerk-secret-key", clerkSec,
+      ],
+      cwd: testDir,
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...process.env, NO_COLOR: "1" },
+    });
+
+    expect(await clerkProc.exited).toBe(0);
+    const clerkDir = join(testDir, clerkName);
+    const clerkBackendEnv = await Bun.file(join(clerkDir, "backend/.env")).text();
+    const clerkFrontendEnv = await Bun.file(join(clerkDir, "frontend/.env")).text();
+    const clerkFrontendExample = await Bun.file(join(clerkDir, "frontend/.env.example")).text();
+    expect(clerkBackendEnv).toContain(`CLERK_PUBLISHABLE_KEY="${clerkPub}"`);
+    expect(clerkBackendEnv).toContain(`CLERK_SECRET_KEY="${clerkSec}"`);
+    expect(clerkFrontendEnv).toContain(`VITE_CLERK_PUBLISHABLE_KEY="${clerkPub}"`);
+    expect(clerkFrontendExample).not.toContain(clerkPub);
+  });
 });
 

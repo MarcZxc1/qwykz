@@ -4,7 +4,7 @@ import { packageOverrides, packageVersions, resolvePackageVersions } from "../..
 import { readTemplate } from "../../template-engine";
 import type { PackageMap, ProjectOptions } from "../../types";
 import { generateDbPassword, generateJwtSecret } from "../shared/files";
-import { resolveDockerCompose } from "../shared/runtime";
+import { formatEnvValue, resolveDockerCompose } from "../shared/runtime";
 
 export async function generateNextJsProject(options: ProjectOptions, rootDir = process.cwd()) {
   const targetDir = join(rootDir, options.projectName);
@@ -95,8 +95,10 @@ export async function generateNextJsProject(options: ProjectOptions, rootDir = p
   const envPath = join(targetDir, ".env");
   let envContent = "";
   if (options.dbTarget === "supabase") {
-    const parsed = new URL(options.supabaseDbUrl || "postgresql://postgres:postgres@aws-0-eu-central-1.pooler.supabase.com:5432/postgres");
-    envContent = `DATABASE_URL="${options.supabaseDbUrl}"\nDIRECT_URL="postgresql://${parsed.username}:${parsed.password}@${parsed.hostname}:5432/postgres"\nJWT_SECRET="${generateJwtSecret()}"\n`;
+    const placeholderDbUrl = "postgresql://postgres:[YOUR-PASSWORD]@aws-0-region.pooler.supabase.com:5432/postgres";
+    const dbUrl = options.supabaseDbUrl || placeholderDbUrl;
+    const directUrl = options.supabaseDirectUrl || options.supabaseDbUrl || placeholderDbUrl;
+    envContent = `DATABASE_URL=${formatEnvValue(dbUrl)}\nDIRECT_URL=${formatEnvValue(directUrl)}\nJWT_SECRET="${generateJwtSecret()}"\n`;
   } else if (options.dbTarget === "neon") {
     envContent = `DATABASE_URL="postgresql://user:password@ep-wandering-water-123456-pooler.us-east-2.aws.neon.tech/neondb?sslmode=require"\nDIRECT_URL="postgresql://user:password@ep-wandering-water-123456.us-east-2.aws.neon.tech/neondb?sslmode=require"\nJWT_SECRET="${generateJwtSecret()}"\n`;
   } else {
@@ -106,9 +108,9 @@ export async function generateNextJsProject(options: ProjectOptions, rootDir = p
     envContent = `DATABASE_URL="postgresql://postgres:${pass}@localhost:${port}/${dbName}?schema=public"\nJWT_SECRET="${generateJwtSecret()}"\n`;
   }
   if (options.authTarget === "clerk") {
-    envContent += `\n# Clerk Auth\nNEXT_PUBLIC_CLERK_PUBLISHABLE_KEY="YOUR_CLERK_PUBLISHABLE_KEY"\nCLERK_SECRET_KEY="YOUR_CLERK_SECRET_KEY"\n`;
+    envContent += `\n# Clerk Auth\nNEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=${formatEnvValue(options.clerkPublishableKey || "YOUR_CLERK_PUBLISHABLE_KEY")}\nCLERK_SECRET_KEY=${formatEnvValue(options.clerkSecretKey || "YOUR_CLERK_SECRET_KEY")}\n`;
   } else if (options.authTarget === "supabase") {
-    envContent += `\n# Supabase Auth\nNEXT_PUBLIC_SUPABASE_URL="https://your-project.supabase.co"\nNEXT_PUBLIC_SUPABASE_ANON_KEY="your-anon-key"\n`;
+    envContent += `\n# Supabase Auth\nNEXT_PUBLIC_SUPABASE_URL=${formatEnvValue(options.supabaseUrl || "https://your-project.supabase.co")}\nNEXT_PUBLIC_SUPABASE_ANON_KEY=${formatEnvValue(options.supabaseAnonKey || "your-anon-key")}\n`;
   }
   await Bun.write(envPath, envContent);
 

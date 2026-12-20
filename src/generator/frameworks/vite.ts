@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { readTemplate } from "../../template-engine";
 import type { ProjectOptions } from "../../types";
 import { writeJson } from "../shared/files";
+import { formatEnvValue } from "../shared/runtime";
 import {
   createVitePackageJson,
   resolveFrontendApiUrl,
@@ -71,13 +72,15 @@ export async function generateReactProject(options: ProjectOptions, rootDir = pr
   const apiUrl = resolveFrontendApiUrl(options.backendFramework);
 
   if (options.authTarget === "clerk") {
-    const envContent = `VITE_API_URL="${apiUrl}"\nVITE_CLERK_PUBLISHABLE_KEY="YOUR_CLERK_PUBLISHABLE_KEY"\n`;
+    const exampleContent = `VITE_API_URL="${apiUrl}"\nVITE_CLERK_PUBLISHABLE_KEY="YOUR_CLERK_PUBLISHABLE_KEY"\n`;
+    const envContent = `VITE_API_URL="${apiUrl}"\nVITE_CLERK_PUBLISHABLE_KEY=${formatEnvValue(options.clerkPublishableKey || "YOUR_CLERK_PUBLISHABLE_KEY")}\n`;
     await Bun.write(join(targetDir, ".env"), envContent);
-    await Bun.write(join(targetDir, ".env.example"), envContent);
+    await Bun.write(join(targetDir, ".env.example"), exampleContent);
   } else if (options.authTarget === "supabase") {
-    const envContent = `VITE_API_URL="${apiUrl}"\nVITE_SUPABASE_URL="https://YOUR_PROJECT_REF.supabase.co"\nVITE_SUPABASE_ANON_KEY="YOUR_ANON_KEY"\n`;
+    const exampleContent = `VITE_API_URL="${apiUrl}"\nVITE_SUPABASE_URL="https://YOUR_PROJECT_REF.supabase.co"\nVITE_SUPABASE_ANON_KEY="YOUR_ANON_KEY"\n`;
+    const envContent = `VITE_API_URL="${apiUrl}"\nVITE_SUPABASE_URL=${formatEnvValue(options.supabaseUrl || "https://YOUR_PROJECT_REF.supabase.co")}\nVITE_SUPABASE_ANON_KEY=${formatEnvValue(options.supabaseAnonKey || "YOUR_ANON_KEY")}\n`;
     await Bun.write(join(targetDir, ".env"), envContent);
-    await Bun.write(join(targetDir, ".env.example"), envContent);
+    await Bun.write(join(targetDir, ".env.example"), exampleContent);
   } else {
     await Bun.write(join(targetDir, ".env"), `VITE_API_URL="${apiUrl}"\n`);
   }
@@ -129,13 +132,15 @@ app.mount('#app')`);
   const apiUrl = resolveFrontendApiUrl(options.backendFramework);
 
   if (options.authTarget === "clerk") {
-    const envContent = `VITE_API_URL="${apiUrl}"\nVITE_CLERK_PUBLISHABLE_KEY="YOUR_CLERK_PUBLISHABLE_KEY"\n`;
+    const exampleContent = `VITE_API_URL="${apiUrl}"\nVITE_CLERK_PUBLISHABLE_KEY="YOUR_CLERK_PUBLISHABLE_KEY"\n`;
+    const envContent = `VITE_API_URL="${apiUrl}"\nVITE_CLERK_PUBLISHABLE_KEY=${formatEnvValue(options.clerkPublishableKey || "YOUR_CLERK_PUBLISHABLE_KEY")}\n`;
     await Bun.write(join(targetDir, ".env"), envContent);
-    await Bun.write(join(targetDir, ".env.example"), envContent);
+    await Bun.write(join(targetDir, ".env.example"), exampleContent);
   } else if (options.authTarget === "supabase") {
-    const envContent = `VITE_API_URL="${apiUrl}"\nVITE_SUPABASE_URL="https://YOUR_PROJECT_REF.supabase.co"\nVITE_SUPABASE_ANON_KEY="YOUR_ANON_KEY"\n`;
+    const exampleContent = `VITE_API_URL="${apiUrl}"\nVITE_SUPABASE_URL="https://YOUR_PROJECT_REF.supabase.co"\nVITE_SUPABASE_ANON_KEY="YOUR_ANON_KEY"\n`;
+    const envContent = `VITE_API_URL="${apiUrl}"\nVITE_SUPABASE_URL=${formatEnvValue(options.supabaseUrl || "https://YOUR_PROJECT_REF.supabase.co")}\nVITE_SUPABASE_ANON_KEY=${formatEnvValue(options.supabaseAnonKey || "YOUR_ANON_KEY")}\n`;
     await Bun.write(join(targetDir, ".env"), envContent);
-    await Bun.write(join(targetDir, ".env.example"), envContent);
+    await Bun.write(join(targetDir, ".env.example"), exampleContent);
   } else {
     await Bun.write(join(targetDir, ".env"), `VITE_API_URL="${apiUrl}"\n`);
   }
