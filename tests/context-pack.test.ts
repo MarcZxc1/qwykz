@@ -136,4 +136,23 @@ describe("generateContextPack", () => {
     );
     expect(md).toContain("UPSTASH_REDIS_REST_URL");
   });
+
+  it("embeds GitHub SDD + TDD workflow with stack-appropriate test commands in generated AGENTS.md", () => {
+    const cases: Array<[ProjectOptions["framework"], string]> = [
+      ["express", "bun test"],
+      ["rust", "cargo test"],
+      ["go", "go test ./..."],
+      ["python", "pytest"],
+      ["laravel", "php artisan test"],
+    ];
+
+    for (const [framework, expectedTestCmd] of cases) {
+      const md = generateContextPack(makeOptions({ framework }));
+      expect(md).toContain("Spec-Driven Development (SDD)");
+      expect(md).toContain("Test-Driven Development (TDD)");
+      expect(md).toContain("docs/specs/");
+      expect(md).toContain(expectedTestCmd);
+      expect(md).toContain("feature branch");
+    }
+  });
 });
