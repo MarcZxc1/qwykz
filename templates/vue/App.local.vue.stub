@@ -63,8 +63,10 @@ const handleAuth = async () => {
     const data = await res.json().catch(() => ({}))
     if (!res.ok) throw new Error(getApiErrorMessage(data))
     
-    token.value = data.token
-    localStorage.setItem('token', data.token)
+    const accessToken = typeof data.token === 'string' ? data.token : data.token?.access_token ?? data.access_token
+    if (typeof accessToken !== 'string' || !accessToken) throw new Error('Authentication response did not include an access token.')
+    token.value = accessToken
+    localStorage.setItem('token', accessToken)
     testBackend()
   } catch (err: any) {
     errorMsg.value = err.message

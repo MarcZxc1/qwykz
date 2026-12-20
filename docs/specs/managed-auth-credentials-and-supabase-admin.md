@@ -5,7 +5,7 @@
 Improve interactive and CLI scaffolding UX when selecting **Supabase** (database or auth) or **Clerk** (auth):
 1. Prompt for provider credentials during scaffolding and write them directly into the generated `.env` files (keeping `.env.example` placeholder-only).
 2. Allow automatic setup (`Run the setup commands now?`) when a real Supabase `DATABASE_URL` is supplied.
-3. For **Supabase Auth** or **Clerk Auth** + `--admin` (Express, Hono, Elysia standalone or monorepo), prompt for initial admin **email**, **password**, and **password confirmation** before scaffolding, generate `scripts/provision-admin.ts`, and automatically provision the provider user + PostgreSQL `ADMIN` record during setup.
+3. For **Supabase Auth** or **Clerk Auth** + `--admin` (Express, Hono, Elysia standalone or monorepo, and Next.js), prompt for initial admin **email**, **password**, and **password confirmation** before scaffolding, generate `scripts/provision-admin.ts`, and automatically provision the provider user + PostgreSQL `ADMIN` record during setup.
 
 ## 2. CLI & Prompt Contract
 

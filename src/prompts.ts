@@ -121,6 +121,15 @@ function isValidHttpUrl(value: string): boolean {
   }
 }
 
+function isValidSecureUrl(value: string, protocol: "https:" | "rediss:"): boolean {
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === protocol && Boolean(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
 function isSupabaseTransactionPoolerUrl(value: string): boolean {
   try {
     const parsed = new URL(value.trim());
@@ -137,6 +146,11 @@ interface ProviderCredentialFlags {
   supabaseAnonKey?: string;
   clerkPublishableKey?: string;
   clerkSecretKey?: string;
+  neonDbUrl?: string;
+  neonDirectUrl?: string;
+  upstashUrl?: string;
+  upstashToken?: string;
+  upstashRedisUrl?: string;
 }
 
 function parseProviderCredentialFlags(): ProviderCredentialFlags {
@@ -152,6 +166,26 @@ function parseProviderCredentialFlags(): ProviderCredentialFlags {
   const supabaseAnonKey = readTrimmed("--supabase-anon-key", "QWYKZ_SUPABASE_ANON_KEY");
   const clerkPublishableKey = readTrimmed("--clerk-publishable-key", "QWYKZ_CLERK_PUBLISHABLE_KEY");
   const clerkSecretKey = readTrimmed("--clerk-secret-key", "QWYKZ_CLERK_SECRET_KEY");
+
+  const neonDbUrl = readTrimmed("--neon-db-url", "QWYKZ_NEON_DB_URL");
+  const neonDirectUrl = readTrimmed("--neon-direct-url", "QWYKZ_NEON_DIRECT_URL");
+  const upstashUrl = readTrimmed("--upstash-url", "QWYKZ_UPSTASH_URL");
+  const upstashToken = readTrimmed("--upstash-token", "QWYKZ_UPSTASH_TOKEN");
+  const upstashRedisUrl = readTrimmed("--upstash-redis-url", "QWYKZ_UPSTASH_REDIS_URL");
+  for (const [flag, value] of [["--neon-db-url", neonDbUrl], ["--neon-direct-url", neonDirectUrl]]) {
+    if (value && !isValidPostgresUrl(value)) {
+      console.error(pc.red(`Error: Invalid ${flag}. Expected a PostgreSQL connection URL.`));
+      process.exit(1);
+    }
+  }
+  if (upstashUrl && !isValidSecureUrl(upstashUrl, "https:")) {
+    console.error(pc.red("Error: Invalid --upstash-url. Expected an https:// URL."));
+    process.exit(1);
+  }
+  if (upstashRedisUrl && !isValidSecureUrl(upstashRedisUrl, "rediss:")) {
+    console.error(pc.red("Error: Invalid --upstash-redis-url. Expected a rediss:// URL."));
+    process.exit(1);
+  }
 
   if (supabaseDbUrl && !isValidPostgresUrl(supabaseDbUrl)) {
     console.error(pc.red("Error: Invalid --supabase-db-url. Expected a postgres:// or postgresql:// connection URL."));
@@ -173,6 +207,11 @@ function parseProviderCredentialFlags(): ProviderCredentialFlags {
     ...(supabaseAnonKey ? { supabaseAnonKey } : {}),
     ...(clerkPublishableKey ? { clerkPublishableKey } : {}),
     ...(clerkSecretKey ? { clerkSecretKey } : {}),
+    ...(neonDbUrl ? { neonDbUrl } : {}),
+    ...(neonDirectUrl ? { neonDirectUrl } : {}),
+    ...(upstashUrl ? { upstashUrl } : {}),
+    ...(upstashToken ? { upstashToken } : {}),
+    ...(upstashRedisUrl ? { upstashRedisUrl } : {}),
   };
 }
 
@@ -317,7 +356,12 @@ Options:
   --supabase-url <url>       Supabase project URL for auth (or QWYKZ_SUPABASE_URL)
   --supabase-anon-key <key>  Supabase anon key for auth (or QWYKZ_SUPABASE_ANON_KEY)
   --clerk-publishable-key <k> Clerk publishable key (or QWYKZ_CLERK_PUBLISHABLE_KEY)
-  --clerk-secret-key <key>   Clerk secret key (or QWYKZ_CLERK_SECRET_KEY)
+  --clerk-secret-key <k>     Clerk secret key (or QWYKZ_CLERK_SECRET_KEY)
+  --neon-db-url <url>        Neon pooled URL (or QWYKZ_NEON_DB_URL)
+  --neon-direct-url <url>    Neon direct URL (or QWYKZ_NEON_DIRECT_URL)
+  --upstash-url <url>        Upstash REST URL (or QWYKZ_UPSTASH_URL)
+  --upstash-token <token>    Upstash REST token (or QWYKZ_UPSTASH_TOKEN)
+  --upstash-redis-url <url>  Laravel Upstash TLS Redis URL (or QWYKZ_UPSTASH_REDIS_URL)
   --dry-run                  Preview generated files without touching disk
   --show-diff                Show full file diffs in dry-run mode
   --strict                   Print package policy rationale for all added packages
@@ -641,6 +685,15 @@ Options:
   };
 
   let dbTarget = "local";
+  let { neonDbUrl, neonDirectUrl, upstashUrl, upstashToken, upstashRedisUrl } = providerCredFlags;
+  async function optionalCredential(message: string, validateUrl?: (value: string) => boolean): Promise<string | undefined> {
+    showCredentialPrivacyNote();
+    const answer = await password({ message, validate(value) {
+      if (value?.trim() && validateUrl && !validateUrl(value.trim())) return "Enter a valid connection URL, or leave blank.";
+    } });
+    stopOnCancel(answer);
+    return answer.trim() || undefined;
+  }
   let supabaseDbUrl = providerCredFlags.supabaseDbUrl;
   let supabaseDirectUrl = providerCredFlags.supabaseDirectUrl;
   if (framework !== "react" && framework !== "vue") {
@@ -655,6 +708,10 @@ Options:
     }) as string;
     stopOnCancel(dbTarget);
 
+    if (dbTarget === "neon") {
+      neonDbUrl ||= await optionalCredential("Neon DATABASE_URL (optional — press Enter to skip):", isValidPostgresUrl);
+      if (neonDbUrl) neonDirectUrl ||= await optionalCredential("Neon DIRECT_URL (optional — derived from pooled URL if blank):", isValidPostgresUrl);
+    }
     if (dbTarget === "supabase") {
       if (!supabaseDbUrl) {
         showCredentialPrivacyNote();
@@ -787,18 +844,27 @@ Options:
     }
   }
 
-  const supportsUpstash = ["express", "hono", "elysia"].includes(targetBackend as string);
+  const supportsUpstash = ["express", "hono", "elysia", "nextjs", "laravel"].includes(targetBackend as string);
   let cachingTarget: string | symbol = "none";
   if (["express", "laravel", "nextjs", "hono", "elysia", "python", "go", "rust", "monorepo"].includes(framework as string)) {
     cachingTarget = await select({
       message: "Add Redis client configuration for caching?",
       options: [
         { value: "none", label: "None" },
-        ...(supportsUpstash ? [{ value: "upstash", label: "Upstash Redis (managed REST client)" }] : []),
+        ...(supportsUpstash ? [{ value: "upstash", label: targetBackend === "laravel" ? "Upstash Redis (managed TLS client)" : "Upstash Redis (managed REST client)" }] : []),
         { value: "docker", label: "Docker Redis (local service)" },
       ],
     });
     stopOnCancel(cachingTarget);
+  }
+
+  if (cachingTarget === "upstash") {
+    if (targetBackend === "laravel") {
+      upstashRedisUrl ||= await optionalCredential("Upstash TLS Redis URL (rediss://, optional):", value => isValidSecureUrl(value, "rediss:"));
+    } else {
+      upstashUrl ||= await optionalCredential("Upstash REST URL (optional):", value => isValidSecureUrl(value, "https:"));
+      upstashToken ||= await optionalCredential("Upstash REST token (optional):");
+    }
   }
 
   const extraPackages: ExtraPackage[] = [];
@@ -907,6 +973,11 @@ Options:
     ...(supabaseAnonKey ? { supabaseAnonKey } : {}),
     ...(clerkPublishableKey ? { clerkPublishableKey } : {}),
     ...(clerkSecretKey ? { clerkSecretKey } : {}),
+    ...(neonDbUrl ? { neonDbUrl } : {}),
+    ...(neonDirectUrl ? { neonDirectUrl } : {}),
+    ...(upstashUrl ? { upstashUrl } : {}),
+    ...(upstashToken ? { upstashToken } : {}),
+    ...(upstashRedisUrl ? { upstashRedisUrl } : {}),
     dbPort: Math.floor(Math.random() * 1000) + 54000,
     redisPort: Math.floor(Math.random() * 1000) + 63000,
     dryRun: isDryRun,
@@ -924,7 +995,7 @@ export async function promptForAutomaticSetup(options: ProjectOptions) {
   // In non-interactive mode or learn mode, skip setup commands (user runs milestones manually)
   if (isNonInteractive || options.learn) return false;
 
-  if (options.dbTarget === "neon") {
+  if (options.dbTarget === "neon" && !options.neonDbUrl) {
     return false;
   }
   if (options.dbTarget === "supabase" && !options.supabaseDbUrl) {
@@ -975,12 +1046,14 @@ function formatAdminNote(options: ProjectOptions, setupRan: boolean): string {
 function hasPendingProviderPlaceholders(options: ProjectOptions): boolean {
   const isSpa = options.framework === "react" || options.framework === "vue";
   const missingDb =
-    (!isSpa && options.dbTarget === "neon") ||
+    (!isSpa && options.dbTarget === "neon" && !options.neonDbUrl) ||
     (!isSpa && options.dbTarget === "supabase" && !options.supabaseDbUrl);
   const missingAuth =
     (options.authTarget === "supabase" && (!options.supabaseUrl || !options.supabaseAnonKey)) ||
     (options.authTarget === "clerk" && (!options.clerkPublishableKey || (!isSpa && !options.clerkSecretKey)));
-  const missingCache = !isSpa && options.cachingTarget === "upstash";
+  const backend = options.framework === "monorepo" ? options.backendFramework : options.framework;
+  const missingCache = !isSpa && options.cachingTarget === "upstash" && (backend === "laravel"
+    ? !options.upstashRedisUrl : !options.upstashUrl || !options.upstashToken);
   return missingDb || missingAuth || missingCache;
 }
 
@@ -1072,8 +1145,8 @@ Automated One-liner:
     }
     let providers: string[] = [];
     if (options.dbTarget === "supabase" && !options.supabaseDbUrl) providers.push("Supabase");
-    if (options.dbTarget === "neon") providers.push("Neon Serverless Postgres");
-    if (options.cachingTarget === "upstash") providers.push("Upstash Redis");
+    if (options.dbTarget === "neon" && !options.neonDbUrl) providers.push("Neon Serverless Postgres");
+    if (options.cachingTarget === "upstash" && !options.upstashRedisUrl && (!options.upstashUrl || !options.upstashToken)) providers.push("Upstash Redis");
     
     let envInstructions = "Next commands:";
     if (providers.length > 0) {
@@ -1143,14 +1216,14 @@ Automated One-liner:
 
   let nodeProviders: string[] = [];
   if (options.dbTarget === "supabase" && !options.supabaseDbUrl) nodeProviders.push("Supabase");
-  if (options.dbTarget === "neon") nodeProviders.push("Neon Serverless Postgres");
+  if (options.dbTarget === "neon" && !options.neonDbUrl) nodeProviders.push("Neon Serverless Postgres");
   if (options.authTarget === "supabase" && (!options.supabaseUrl || !options.supabaseAnonKey)) {
     if (!nodeProviders.includes("Supabase")) nodeProviders.push("Supabase Auth");
   }
   if (options.authTarget === "clerk" && (!options.clerkPublishableKey || !options.clerkSecretKey)) {
     nodeProviders.push("Clerk");
   }
-  if (options.cachingTarget === "upstash") nodeProviders.push("Upstash Redis");
+  if (options.cachingTarget === "upstash" && (!options.upstashUrl || !options.upstashToken)) nodeProviders.push("Upstash Redis");
 
   if (nodeProviders.length > 0) {
     const providerString = nodeProviders.join(" and ");

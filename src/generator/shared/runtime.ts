@@ -8,6 +8,11 @@ export interface EnvCredentials {
   supabaseAnonKey?: string;
   clerkPublishableKey?: string;
   clerkSecretKey?: string;
+  neonDbUrl?: string;
+  neonDirectUrl?: string;
+  upstashUrl?: string;
+  upstashToken?: string;
+  upstashRedisUrl?: string;
 }
 
 export function extractEnvCredentials(options: ProjectOptions): EnvCredentials {
@@ -18,11 +23,32 @@ export function extractEnvCredentials(options: ProjectOptions): EnvCredentials {
     supabaseAnonKey: options.supabaseAnonKey,
     clerkPublishableKey: options.clerkPublishableKey,
     clerkSecretKey: options.clerkSecretKey,
+    neonDbUrl: options.neonDbUrl,
+    neonDirectUrl: options.neonDirectUrl,
+    upstashUrl: options.upstashUrl,
+    upstashToken: options.upstashToken,
+    upstashRedisUrl: options.upstashRedisUrl,
   };
 }
 
 export function formatEnvValue(value: string): string {
   return JSON.stringify(value.replace(/[\r\n]/g, ""));
+}
+
+export function resolveNeonDirectUrl(dbUrl: string): string {
+  const direct = new URL(dbUrl);
+  direct.hostname = direct.hostname.replace(/-pooler(?=\.)/, "");
+  return direct.toString();
+}
+
+export function resolveRedisEnv(cachingTarget: CachingTarget, redisPort = 63790, credentials?: EnvCredentials): string {
+  if (cachingTarget === "docker") {
+    return `\n# Redis Caching (Docker)\nREDIS_URL="redis://127.0.0.1:${redisPort}"\n`;
+  }
+  if (cachingTarget === "upstash") {
+    return `\n# Upstash Redis\nUPSTASH_REDIS_REST_URL=${formatEnvValue(credentials?.upstashUrl || "https://your-endpoint.upstash.io")}\nUPSTASH_REDIS_REST_TOKEN=${formatEnvValue(credentials?.upstashToken || "your-token")}\n`;
+  }
+  return "";
 }
 
 export function resolveBackendPort(framework?: string): number {
@@ -64,12 +90,7 @@ export async function resolveEnvFile(
     authVars = `\n# Supabase Auth\nSUPABASE_URL=${formatEnvValue(supabaseUrl)}\nSUPABASE_ANON_KEY=${formatEnvValue(supabaseAnonKey)}\n`;
   }
 
-  let cachingVars = "";
-  if (cachingTarget === "docker") {
-    cachingVars = `\n# Redis Caching (Docker)\nREDIS_URL="redis://127.0.0.1:${redisPort}"\n`;
-  } else if (cachingTarget === "upstash") {
-    cachingVars = `\n# Upstash Redis\nUPSTASH_REDIS_REST_URL="https://your-endpoint.upstash.io"\nUPSTASH_REDIS_REST_TOKEN="your-token"\n`;
-  }
+  const cachingVars = resolveRedisEnv(cachingTarget, redisPort, credentials);
 
   if (dbTarget === "supabase") {
     let rendered = injectVariables(raw, serverVars);
@@ -84,7 +105,13 @@ export async function resolveEnvFile(
   }
 
   if (dbTarget === "neon") {
-    return injectVariables(raw, serverVars) + authVars + cachingVars;
+    let rendered = injectVariables(raw, serverVars);
+    if (credentials?.neonDbUrl) {
+      rendered = rendered.replace(/^DATABASE_URL=.*$/m, () => `DATABASE_URL=${formatEnvValue(credentials.neonDbUrl!)}`);
+    }
+    const directUrl = credentials?.neonDirectUrl || (credentials?.neonDbUrl && resolveNeonDirectUrl(credentials.neonDbUrl));
+    if (directUrl) rendered = rendered.replace(/^DIRECT_URL=.*$/m, () => `DIRECT_URL=${formatEnvValue(directUrl)}`);
+    return rendered + authVars + cachingVars;
   }
 
   const dbName = projectName.replace(/[\\/]/g, "-");

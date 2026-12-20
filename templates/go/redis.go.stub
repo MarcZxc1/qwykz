@@ -1,7 +1,6 @@
 package cache
 
 import (
-	"context"
 	"log"
 	"os"
 
@@ -21,9 +20,4 @@ func InitRedis() {
 	}
 	Client = redis.NewClient(opt)
 
-	_, err = Client.Ping(context.Background()).Result()
-	if err != nil {
-		log.Fatalf("Could not connect to Redis: %v", err)
-	}
-	log.Println("Redis connected successfully")
 }

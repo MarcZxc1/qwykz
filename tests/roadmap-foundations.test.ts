@@ -27,6 +27,42 @@ function filePlan(files: ScaffoldPlan["files"]): ScaffoldPlan {
 }
 
 describe("scaffold reliability", () => {
+  test.each(["express", "hono", "elysia", "nextjs"])("%s accepts Neon and Upstash credentials privately", async (framework) => {
+    const neonDbUrl = "postgresql://user:demo%24pass@demo-pooler.example.invalid/db?sslmode=require";
+    const neonDirectUrl = "postgresql://user:demo%24pass@demo.example.invalid/db?sslmode=require";
+    const upstashUrl = "https://redis.example.invalid";
+    const upstashToken = "demo-private-cache-token";
+    const plan = await buildScaffoldPlan(projectOptions({ framework, dbTarget: "neon", cachingTarget: "upstash", neonDbUrl, neonDirectUrl, upstashUrl, upstashToken }));
+    const env = plan.files.find(file => file.path === ".env")!.content;
+    for (const value of [neonDbUrl, neonDirectUrl, upstashUrl, upstashToken]) {
+      expect(env).toContain(value);
+      expect(JSON.stringify(plan.options)).not.toContain(value);
+      expect(plan.files.filter(file => file.path !== ".env").some(file => file.content.includes(value))).toBe(false);
+    }
+  });
+
+  test.each(["supabase", "clerk"])("Next.js %s dashboard verifies its session with a protected route", async (authTarget) => {
+    const plan = await buildScaffoldPlan(projectOptions({ framework: "nextjs", authTarget }));
+    expect(plan.files.find(file => file.path === "app/api/me/route.ts")?.content).toContain("401");
+    const page = plan.files.find(file => file.path === "app/page.tsx")!.content;
+    expect(page).toContain("/api/me");
+    expect(page).toContain("Bearer");
+  });
+
+  test.each(["react", "vue"])("%s local auth handles FastAPI nested access tokens", async (frontendFramework) => {
+    const plan = await buildScaffoldPlan(projectOptions({ framework: "monorepo", frontendFramework, backendFramework: "python" }));
+    const app = plan.files.find(file => file.path === (frontendFramework === "react" ? "frontend/src/App.tsx" : "frontend/src/App.vue"))!.content;
+    expect(app).toContain("data.token?.access_token");
+  });
+
+  test.each(["python", "go", "nextjs"])("%s includes a cache probe only when Redis is selected", async (framework) => {
+    const cached = await buildScaffoldPlan(projectOptions({ framework, cachingTarget: "docker" }));
+    const plain = await buildScaffoldPlan(projectOptions({ framework }));
+    const probe = (plan: ScaffoldPlan) => plan.files.some(file => /(?:cache\.py|cache\.go|api\/cache\/route\.ts)$/.test(file.path));
+    expect(probe(cached)).toBe(true);
+    expect(probe(plain)).toBe(false);
+  });
+
   test.each(["012345678901234567890123", "123456789012345678901234", "abc123def456abc123def456"])(
     "Docker preserves the exact generated PostgreSQL password (%s)", async (password) => {
       const env = await resolveEnvFile("docker", "credential-test", "jwt-secret", password);
@@ -209,6 +245,29 @@ async function run(args: string[]) {
 }
 
 describe("roadmap foundations", () => {
+  test("CLI provider credentials populate env but never dry-run or metadata", async () => {
+    const db = "postgresql://user:fake-secret@demo-pooler.example.invalid/db?sslmode=require";
+    const url = "https://demo-cache.example.invalid";
+    const token = "fake-secret-cache-token";
+    const args = ["--name", "cloud-onboarding", "--framework", "nextjs", "--db", "neon", "--caching", "upstash", "--neon-db-url", db, "--upstash-url", url, "--upstash-token", token, "--record-prompts"];
+    const preview = await run([...args, "--dry-run", "--show-diff"]);
+    expect(preview.exitCode).toBe(0);
+    for (const value of [db, url, token]) expect(preview.stdout + preview.stderr).not.toContain(value);
+    expect((await run(args)).exitCode).toBe(0);
+    const cwd = join(runDir, "cloud-onboarding");
+    expect(Bun.spawnSync(["git", "init", "--quiet"], { cwd }).exitCode).toBe(0);
+    expect(Bun.spawnSync(["git", "-c", "core.excludesFile=/dev/null", "check-ignore", ".env"], { cwd }).exitCode).toBe(0);
+    const env = await Bun.file(join(cwd, ".env")).text();
+    expect(env).toContain(db);
+    expect(env).toContain(db.replace("-pooler", ""));
+    expect(env).toContain(url);
+    expect(env).toContain(token);
+    expect((await run(["--name", "invalid-neon", "--db", "neon", "--neon-db-url", "invalid"])).exitCode).toBe(1);
+    expect(existsSync(join(runDir, "invalid-neon"))).toBe(false);
+    expect((await run(["--name", "invalid-upstash", "--caching", "upstash", "--upstash-url", "http://example.invalid"])).exitCode).toBe(1);
+    expect(existsSync(join(runDir, "invalid-upstash"))).toBe(false);
+  });
+
   test("dry-run previews exact output without creating the target", async () => {
     const result = await run(["--name", "preview-app", "--dry-run", "--db", "docker"]);
     expect(result.exitCode).toBe(0);

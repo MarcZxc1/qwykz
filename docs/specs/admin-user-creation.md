@@ -61,7 +61,7 @@ Managed providers own passwords, so no password is stored or hashed in PostgreSQ
 
 - Renders a **Create user** form above the user table:
   - On **local auth** stacks (`React`, `Vue`, `Next.js`): inputs for `Name`, `Email`, `Password` (`type="password"`, min length 8), and `Role` (`USER` / `ADMIN`).
-  - On **managed auth** stacks (`React`, `Vue` with `clerk` or `supabase`): inputs for `Provider user ID` (`id`, required), `Name`, `Email`, and `Role` (`USER` / `ADMIN`) — no password field.
+  - On **managed auth** stacks (`React`, `Vue`, `Next.js` with `clerk` or `supabase`): inputs for `Provider user ID` (`id`, required), `Name`, `Email`, and `Role` (`USER` / `ADMIN`) — no password field.
 - Submits `POST /api/admin/users` with the active bearer token.
 - Displays API errors inline in the alert banner, resets the form on success, and reloads `/api/admin/stats` and `/api/admin/users`.
 

@@ -33,6 +33,11 @@ export interface ProjectOptions {
   supabaseAnonKey?: string;
   clerkPublishableKey?: string;
   clerkSecretKey?: string;
+  neonDbUrl?: string;
+  neonDirectUrl?: string;
+  upstashUrl?: string;
+  upstashToken?: string;
+  upstashRedisUrl?: string;
   dbPort?: number;
   redisPort?: number;
   // P1: Trust & Predictability flags

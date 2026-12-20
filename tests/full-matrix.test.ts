@@ -1,12 +1,14 @@
 import { describe, test, expect, afterAll } from "bun:test";
 import { execSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync, mkdirSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, mkdirSync, mkdtempSync } from "node:fs";
 import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { buildScaffoldPlan, resolveFrontendApiUrl } from "../src/generator";
 
 const ROOT = import.meta.dir.replace("/tests", "");
 const CLI = `bun run ${join(ROOT, "src/index.ts")}`;
-const BUN_TMPDIR = join(ROOT, ".test-tmp", "bun-tmp");
+const TEST_ROOT = mkdtempSync(join(tmpdir(), "qwykz-full-matrix-"));
+const BUN_TMPDIR = join(TEST_ROOT, "bun-tmp");
 const RUN_EXTERNAL_BOOTSTRAPS = process.env.QWYKZ_RUN_EXTERNAL_BOOTSTRAPS === "1";
 
 mkdirSync(BUN_TMPDIR, { recursive: true });
@@ -15,9 +17,9 @@ process.env.BUN_TMPDIR = BUN_TMPDIR;
 function scaffold(name: string, flags: string): boolean {
   try {
     execSync(`${CLI} -y --name ${name} ${flags}`, {
-      cwd: ROOT,
+      cwd: TEST_ROOT,
       stdio: "pipe",
-      timeout: 30_000,
+      timeout: 120_000,
     });
     return true;
   } catch (e: any) {
@@ -27,18 +29,18 @@ function scaffold(name: string, flags: string): boolean {
 }
 
 function fileExists(project: string, path: string): boolean {
-  return existsSync(join(ROOT, project, path));
+  return existsSync(join(TEST_ROOT, project, path));
 }
 
 function fileContains(project: string, path: string, needle: string): boolean {
   if (!fileExists(project, path)) return false;
-  const content = readFileSync(join(ROOT, project, path), "utf-8");
+  const content = readFileSync(join(TEST_ROOT, project, path), "utf-8");
   return content.includes(needle);
 }
 
 function cleanup(project: string) {
   try {
-    rmSync(join(ROOT, project), { recursive: true, force: true });
+    rmSync(join(TEST_ROOT, project), { recursive: true, force: true });
   } catch {}
 }
 
@@ -47,6 +49,7 @@ const allProjects: string[] = [];
 
 afterAll(() => {
   for (const p of allProjects) cleanup(p);
+  rmSync(TEST_ROOT, { recursive: true, force: true });
 });
 
 // ─── Backend Frameworks × DB Targets ────────────────────────────────────────

@@ -276,7 +276,7 @@ export function supportsLocalAdminProvisioning(options: ProjectOptions): boolean
 
 export function supportsSupabaseAdminProvisioning(options: ProjectOptions): boolean {
   if (options.authTarget !== "supabase") return false;
-  if (NODE_BACKENDS.has(options.framework)) return true;
+  if (options.framework === "nextjs" || NODE_BACKENDS.has(options.framework)) return true;
   if (options.framework === "monorepo" && options.backendFramework && NODE_BACKENDS.has(options.backendFramework)) {
     return true;
   }
@@ -285,7 +285,7 @@ export function supportsSupabaseAdminProvisioning(options: ProjectOptions): bool
 
 export function supportsClerkAdminProvisioning(options: ProjectOptions): boolean {
   if (options.authTarget !== "clerk") return false;
-  if (NODE_BACKENDS.has(options.framework)) return true;
+  if (options.framework === "nextjs" || NODE_BACKENDS.has(options.framework)) return true;
   if (options.framework === "monorepo" && options.backendFramework && NODE_BACKENDS.has(options.backendFramework)) {
     return true;
   }
@@ -323,8 +323,8 @@ export function getAdminOptionError(options: ProjectOptions): string | undefined
        !options.frontendFramework || !FRONTENDS.has(options.frontendFramework))) {
     return "The Admin module in a monorepo requires a supported backend and React or Vue frontend.";
   }
-  if (options.framework === "nextjs" && options.authTarget !== "local") {
-    return "The Admin module for Next.js currently requires local authentication.";
+  if (options.framework === "nextjs" && !["local", "supabase", "clerk"].includes(options.authTarget)) {
+    return "The Admin module for Next.js requires local, Supabase, or Clerk authentication.";
   }
 }
 
@@ -354,7 +354,7 @@ export async function applyAdminModule(rootDir: string, options: ProjectOptions)
   if (BACKENDS.has(options.framework)) {
     await addBackendAdmin(targetDir, options.framework, options.authTarget);
   } else if (options.framework === "nextjs") {
-    await addNextAdmin(targetDir);
+    await addNextAdmin(targetDir, options.authTarget);
   } else {
     await addFrontendAdmin(targetDir, options.framework, options);
   }
@@ -414,23 +414,37 @@ async function addFrontendAdmin(
   throw new Error(`The Admin module is not supported for frontend framework ${framework}`);
 }
 
-async function addNextAdmin(targetDir: string): Promise<void> {
-  await writeTemplate(targetDir, "lib/admin.ts", "nextjs/admin.lib.ts");
+async function addNextAdmin(targetDir: string, authTarget: ProjectOptions["authTarget"]): Promise<void> {
+  const managed = authTarget === "supabase" || authTarget === "clerk";
+  await writeTemplate(targetDir, "lib/admin.ts", managed ? "nextjs/admin.managed.lib.ts" : "nextjs/admin.lib.ts");
   await writeTemplate(targetDir, "lib/admin-users.ts", "admin/prisma/admin-users.ts");
-  await writeTemplate(targetDir, "lib/admin-create-user.ts", "admin/prisma/admin-create-nextjs.ts");
+  await writeTemplate(targetDir, "lib/admin-create-user.ts", managed ? "admin/prisma/admin-create-managed.ts" : "admin/prisma/admin-create-nextjs.ts");
   await writeTemplate(targetDir, "scripts/promote-admin.ts", "nextjs/promote-admin.ts");
-  await writeTemplate(targetDir, "scripts/provision-admin.ts", "nextjs/provision-admin.ts");
+  if (managed) {
+    let provision = (await readTemplate(`express/provision-admin.${authTarget}.ts`)).replace("../src/lib/prisma", "../lib/prisma");
+    if (authTarget === "supabase") provision = provision.replaceAll("SUPABASE_URL", "NEXT_PUBLIC_SUPABASE_URL").replaceAll("SUPABASE_ANON_KEY", "NEXT_PUBLIC_SUPABASE_ANON_KEY");
+    await writeFile(join(targetDir, "scripts/provision-admin.ts"), provision);
+    const enroll = (await readTemplate("admin/prisma/enroll-admin-user.ts")).replace("../src/lib/prisma", "../lib/prisma");
+    await writeFile(join(targetDir, "scripts/enroll-admin-user.ts"), enroll);
+  } else {
+    await writeTemplate(targetDir, "scripts/provision-admin.ts", "nextjs/provision-admin.ts");
+  }
   await writeTemplate(targetDir, "app/api/admin/stats/route.ts", "nextjs/admin.stats.route.ts");
   await writeTemplate(targetDir, "app/api/admin/users/route.ts", "nextjs/admin.users.route.ts");
   await writeTemplate(targetDir, "app/api/admin/users/[id]/role/route.ts", "nextjs/admin.role.route.ts");
   await writeTemplate(targetDir, "app/api/admin/users/[id]/route.ts", "nextjs/admin.delete.route.ts");
-  await writeTemplate(targetDir, "app/admin/page.tsx", "nextjs/admin.page.tsx.stub");
+  await writeTemplate(targetDir, "app/admin/page.tsx", managed ? `nextjs/admin.${authTarget}.page.tsx.stub` : "nextjs/admin.page.tsx.stub");
+  if (managed) {
+    const panel = (await readTemplate("react/AdminPanel.tsx.stub")).replace(/^  const apiUrl = .+;$/m, '  const apiUrl = "/api/admin";');
+    await writeFile(join(targetDir, "app/admin/AdminPanel.tsx"), panel);
+  }
   const packagePath = join(targetDir, "package.json");
   const packageJson = JSON.parse(await readFile(packagePath, "utf8")) as {
     scripts: Record<string, string>;
   };
   packageJson.scripts["admin:promote"] = "bun run scripts/promote-admin.ts";
   packageJson.scripts["admin:provision"] = "bun run scripts/provision-admin.ts";
+  if (managed) packageJson.scripts["admin:enroll"] = "bun run scripts/enroll-admin-user.ts";
   await writeFile(packagePath, `${JSON.stringify(packageJson, null, 2)}\n`);
 
   const pagePath = "app/page.tsx";

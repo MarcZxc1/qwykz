@@ -9,6 +9,7 @@ const ROOT = import.meta.dir.replace("/tests", "");
 const CLI_PATH = join(ROOT, "src/index.ts");
 const RUN_RUNTIME_SMOKE = process.env.QWYKZ_RUN_RUNTIME_SMOKE === "1";
 const SMOKE_ADMIN = process.env.QWYKZ_SMOKE_ADMIN === "1";
+const SMOKE_BROWSER = process.env.QWYKZ_SMOKE_BROWSER === "1";
 const SMOKE_ADMIN_EMAIL = "smoke-admin@example.com";
 const SMOKE_ADMIN_PASSWORD = "SmokeAdminPassword!123";
 const FILTER = process.env.QWYKZ_SMOKE_FILTER?.split(",").map((item) => item.trim()).filter(Boolean) ?? [];
@@ -127,7 +128,13 @@ describe("generated app runtime smoke tests", () => {
         await withServer(spec, async (health) => {
           expect(health.status).toBeGreaterThanOrEqual(200);
           expect(health.status).toBeLessThan(300);
+          if (spec.cacheTarget === "docker" && ["python", "go", "laravel", "nextjs"].includes(spec.backend)) {
+            const result = await curl([`http://127.0.0.1:${spec.port}/api/cache`]);
+            expect(result.status).toBe(200);
+            expect(JSON.parse(result.body).status).toBe("ok");
+          }
           if (spec.auth) await assertAuthFlow(spec);
+          if (SMOKE_BROWSER && spec.kind === "fullstack") await assertBrowserFlow(spec);
         });
       } finally {
         await cleanupSpec(spec);
@@ -589,6 +596,30 @@ async function withServer(spec: SmokeSpec, fn: (health: CurlResult) => Promise<v
     await fn(health);
   } finally {
     await stopServer(server);
+  }
+}
+
+async function assertBrowserFlow(spec: SmokeSpec) {
+  if (!SMOKE_ADMIN) throw new Error("Browser smoke requires QWYKZ_SMOKE_ADMIN=1");
+  const frontend = Bun.spawn({
+    cmd: ["bun", "run", "dev", "--host", "localhost", "--port", "5173", "--strictPort"],
+    cwd: join(specRootDir(spec), "frontend"),
+    env: { ...childEnv(), VITE_API_URL: `http://localhost:${spec.port}/` },
+    stdout: "ignore", stderr: "inherit", detached: true,
+  });
+  try {
+    for (let attempt = 0; attempt < 30; attempt++) {
+      if (frontend.exitCode !== null) throw new Error("Frontend server exited before the browser smoke");
+      const response = await fetch("http://localhost:5173").catch(() => null);
+      if (response?.ok) {
+        await runCommand(["python", join(ROOT, "tests/scripts/browser-smoke.py"), "http://localhost:5173", SMOKE_ADMIN_EMAIL, SMOKE_ADMIN_PASSWORD], ROOT);
+        return;
+      }
+      await Bun.sleep(1000);
+    }
+    throw new Error("Frontend server did not become ready");
+  } finally {
+    await stopServer(frontend);
   }
 }
 

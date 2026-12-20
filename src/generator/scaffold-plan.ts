@@ -97,6 +97,11 @@ export async function buildScaffoldPlan(options: ProjectOptions): Promise<Scaffo
       supabaseDirectUrl: _redactedSupabaseDirectUrl,
       supabaseAnonKey: _redactedSupabaseAnonKey,
       clerkSecretKey: _redactedClerkSecretKey,
+      neonDbUrl: _redactedNeonDbUrl,
+      neonDirectUrl: _redactedNeonDirectUrl,
+      upstashUrl: _redactedUpstashUrl,
+      upstashToken: _redactedUpstashToken,
+      upstashRedisUrl: _redactedUpstashRedisUrl,
       ...sanitizedOptions
     } = options;
     const plan: ScaffoldPlan = {
@@ -128,14 +133,15 @@ export async function buildScaffoldPlan(options: ProjectOptions): Promise<Scaffo
       } else {
         plan.files.push({ path: GITHUB_CI_WORKFLOW_PATH, content: ciContent });
       }
+    }
 
-      const envIgnoreRules = ".env\n.env.*\n!.env.example\n";
-      const gitignore = plan.files.find((file) => file.path === ".gitignore");
-      if (gitignore) {
-        gitignore.content = `${gitignore.content.trimEnd()}\n\n${envIgnoreRules}`;
-      } else {
-        plan.files.push({ path: ".gitignore", content: envIgnoreRules });
-      }
+    // Credentials must be ignored even when no CI workflow is selected.
+    const envIgnoreRules = ".env\n.env.*\n!.env.example\n";
+    const gitignore = plan.files.find((file) => file.path === ".gitignore");
+    if (gitignore) {
+      gitignore.content = `${gitignore.content.trimEnd()}\n\n${envIgnoreRules}`;
+    } else {
+      plan.files.push({ path: ".gitignore", content: envIgnoreRules });
     }
 
     const { generateLearnGuide } = await import("../learn");

@@ -21,21 +21,23 @@ Every endpoint requires authentication and the persisted `ADMIN` role. The API r
 
 ### Initial Administrator Provisioning
 
-In interactive mode, enabling the Admin module on a local-auth backend/fullstack stack — or on **Express, Hono, or Elysia with Supabase Auth or Clerk Auth** — prompts for the initial administrator **email**, masked **password** (min 8 characters), and **password confirmation** before scaffolding. When you choose **Run the setup commands now? Yes**, `qwykz` runs the stack's provisioning script automatically after database migrations, passing credentials only via child-process environment variables (never written to `.qwykz-manifest.json`, `AGENTS.md`, or scaffolded files).
+In interactive mode, enabling the Admin module on a local-auth backend/fullstack stack — or on **Express, Hono, Elysia, or Next.js with Supabase Auth or Clerk Auth** — prompts for the initial administrator **email**, masked **password** (min 8 characters), and **password confirmation** before scaffolding. When you choose **Run the setup commands now? Yes**, `qwykz` runs the stack's provisioning script automatically after database migrations, passing credentials only via child-process environment variables (never written to `.qwykz-manifest.json`, `AGENTS.md`, or scaffolded files).
 
-When selecting **Supabase** (database or auth) or **Clerk** (auth) in interactive mode, `qwykz` also prompts for your provider credentials (optional — press Enter to keep placeholders) and writes them directly into `.env` (keeping `.env.example` placeholder-only). Supplying a real Supabase `DATABASE_URL` enables the automatic setup prompt (`Run the setup commands now?`) so schema push and initial admin provisioning run in one flow.
+When selecting **Supabase** (database or auth), **Neon** (database), **Clerk** (auth), or **Upstash** (caching) in interactive mode, `qwykz` also prompts for your provider credentials (optional — press Enter to keep placeholders) and writes them directly into `.env` (keeping `.env.example` placeholder-only). Supplying a real Supabase or Neon `DATABASE_URL` enables the automatic setup prompt (`Run the setup commands now?`) so schema push and initial admin provisioning run in one flow.
 
 You can also pass credentials non-interactively via CLI flags (or matching `QWYKZ_*` environment variables):
 - `--admin-email <email>` / `--admin-password <password>` (`QWYKZ_ADMIN_EMAIL` / `QWYKZ_ADMIN_PASSWORD`)
 - `--supabase-db-url <url>` / `--supabase-direct-url <url>` (`QWYKZ_SUPABASE_DB_URL` / `QWYKZ_SUPABASE_DIRECT_URL`)
 - `--supabase-url <url>` / `--supabase-anon-key <key>` (`QWYKZ_SUPABASE_URL` / `QWYKZ_SUPABASE_ANON_KEY`)
+- `--neon-db-url <url>` / `--neon-direct-url <url>` (`QWYKZ_NEON_DB_URL` / `QWYKZ_NEON_DIRECT_URL`)
+- `--upstash-url <url>` / `--upstash-token <token>` (`QWYKZ_UPSTASH_URL` / `QWYKZ_UPSTASH_TOKEN`) or `--upstash-redis-url <url>` for Laravel (`QWYKZ_UPSTASH_REDIS_URL`)
 - `--clerk-publishable-key <key>` / `--clerk-secret-key <key>` (`QWYKZ_CLERK_PUBLISHABLE_KEY` / `QWYKZ_CLERK_SECRET_KEY`)
 
 Or provision/update an administrator later from a trusted terminal:
 
 | Backend | Provision Command (`QWYKZ_ADMIN_EMAIL` & `QWYKZ_ADMIN_PASSWORD`) | Promote Existing User |
 | --- | --- | --- |
-| Express, Hono, Elysia (local, Supabase & Clerk), Next.js (local) | `bun run admin:provision` | `bun run admin:promote <email>` |
+| Express, Hono, Elysia, Next.js (local, Supabase & Clerk) | `bun run admin:provision` | `bun run admin:promote <email>` |
 | FastAPI | `python -m scripts.provision_admin` | `python -m scripts.promote_admin <email>` |
 | Go Fiber | `go run ./cmd/provision-admin` | `go run ./cmd/promote-admin <email>` |
 | Rust Axum | `cargo run --bin provision_admin` | `cargo run --bin promote_admin -- <email>` |
@@ -54,4 +56,4 @@ bun run admin:promote <email>
 
 Enrollment creates a regular application user whose ID matches the verified provider identity. Run `admin:promote` for administrators only. The role and delete endpoints manage application records in PostgreSQL. Manage the provider account itself in Clerk or Supabase.
 
-React/Vue SPAs call the `/api/admin` endpoints using the configured auth token. Standalone SPAs require `VITE_API_URL` to point to a compatible API. Next.js admin mode currently requires the built-in local auth provider.
+React/Vue SPAs call the `/api/admin` endpoints using the configured auth token. Standalone SPAs require `VITE_API_URL` to point to a compatible API. Next.js supports local, Supabase and Clerk authentication with same-origin Admin API requests.

@@ -1,0 +1,16 @@
+
+// Redis read/write probe
+Route::get('/cache', function () {
+    $key = 'qwykz:cache-probe:' . \Illuminate\Support\Str::uuid();
+    try {
+        $cache = \Illuminate\Support\Facades\Cache::store('redis');
+        $cache->put($key, 'ok', 30);
+        if ($cache->get($key) === 'ok') {
+            $cache->forget($key);
+            return response()->json(['status' => 'ok']);
+        }
+    } catch (\Throwable $error) {
+        // Avoid returning provider connection details.
+    }
+    return response()->json(['status' => 'unavailable'], 503);
+});

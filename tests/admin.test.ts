@@ -72,6 +72,17 @@ describe("opt-in Admin module", () => {
     expect(paths.has("scripts/promote-admin.ts")).toBe(true);
   });
 
+  it.each(["supabase", "clerk"] as const)("generates managed Next.js admin with provider bearer verification (%s)", async (authTarget) => {
+    const plan = await build("nextjs", { adminModule: true, authTarget });
+    const files = new Map(plan.files.map(file => [file.path, file.content]));
+    expect(files.get("lib/admin.ts")).toContain("verifiedSubject");
+    expect(files.get("lib/admin-create-user.ts")).toContain("Provider user ID");
+    expect(files.get("scripts/provision-admin.ts")).toContain("../lib/prisma");
+    expect(files.has("scripts/enroll-admin-user.ts")).toBe(true);
+    expect(files.get("app/admin/page.tsx")).toContain("managedAuth");
+    expect(files.get("app/admin/AdminPanel.tsx")).toContain("/api/admin");
+  });
+
   it("adds backend endpoints and frontend UI in a monorepo", async () => {
     const plan = await build("monorepo", {
       adminModule: true,
@@ -292,6 +303,29 @@ describe("opt-in Admin module", () => {
       if (code !== 0) throw new Error(stderr);
     },
   );
+
+  it("prompts for Neon and Upstash credentials with masked inputs", async () => {
+    const child = Bun.spawn(["bun", "-e", `
+      import { mock, expect } from "bun:test";
+      process.argv.push("--ci", "none");
+      const selections = ["custom", "backend", "express", "neon", "local", "upstash", "standard"];
+      const answers = ["postgresql://user:fake@demo-pooler.example.invalid/db", "", "https://cache.example.invalid", "demo-cache-token"];
+      const password = mock(async () => answers.shift());
+      mock.module("@clack/prompts", () => ({
+        text: async () => "provider-demo", select: async () => selections.shift(), confirm: async () => false,
+        password, intro() {}, outro() {}, cancel() {}, isCancel: () => false,
+      }));
+      const { promptForProjectOptions } = await import("./src/prompts");
+      const result = await promptForProjectOptions();
+      expect(password).toHaveBeenCalledTimes(4);
+      expect(result.neonDbUrl).toContain("demo-pooler.example.invalid");
+      expect(result.neonDirectUrl).toBeUndefined();
+      expect(result.upstashUrl).toBe("https://cache.example.invalid");
+      expect(result.upstashToken).toBe("demo-cache-token");
+    `], { stderr: "pipe", stdout: "ignore" });
+    const [code, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+    if (code !== 0) throw new Error(stderr);
+  });
 
   it.each(["clerk", "supabase", "local"] as const)(
     "prompts provider credentials and admin provisioning credentials appropriately (%s)",

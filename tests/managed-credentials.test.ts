@@ -1,6 +1,8 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { buildScaffoldPlan, writePlan } from "../src/generator";
 import { tmpdir } from "node:os";
 
 const ROOT = import.meta.dir.replace("/tests", "");
@@ -10,6 +12,13 @@ const BUN_TMPDIR = join(TMP_ROOT, "bun-tmp");
 const RUN_PROVIDER_SMOKE = process.env.QWYKZ_RUN_MANAGED_CREDENTIAL_SMOKE === "1";
 
 const MANAGED_ENV_KEYS = [
+  "NEON_DATABASE_URL",
+  "NEON_DIRECT_URL",
+  "QWYKZ_NEON_DB_URL",
+  "QWYKZ_NEON_DIRECT_URL",
+  "QWYKZ_UPSTASH_URL",
+  "QWYKZ_UPSTASH_TOKEN",
+  "QWYKZ_UPSTASH_REDIS_URL",
   "SUPABASE_URL",
   "SUPABASE_ANON_KEY",
   "SUPABASE_DB_URL",
@@ -144,6 +153,57 @@ describe("managed provider credential smoke tests", () => {
     await expectOk(response, "Clerk users request failed");
   });
 
+  providerTest("Neon generated Prisma schema pushes to an isolated live schema", ["NEON_DATABASE_URL", "NEON_DIRECT_URL"], async () => {
+    const name = `neon-smoke-${randomUUID()}`;
+    const schema = name.replaceAll("-", "_");
+    const pooled = new URL(requiredEnv("NEON_DATABASE_URL"));
+    const direct = new URL(requiredEnv("NEON_DIRECT_URL"));
+    pooled.searchParams.set("schema", schema);
+    direct.searchParams.set("schema", schema);
+    await writePlan(await buildScaffoldPlan({
+      projectName: name, framework: "express", dbTarget: "neon", authTarget: "local", cachingTarget: "none",
+      extraPackages: [], neonDbUrl: pooled.toString(), neonDirectUrl: direct.toString(),
+    }), TMP_ROOT);
+    const project = join(TMP_ROOT, name);
+    await runCommand(["bun", "install"], project);
+    try {
+      await runCommand(["bun", "run", "db:push"], project);
+      await runCommand(["bun", "-e", `
+        import { Client } from "pg";
+        for (const connectionString of [process.env.DATABASE_URL, process.env.DIRECT_URL]) {
+          const client = new Client({ connectionString });
+          await client.connect();
+          try {
+            const { rows } = await client.query("select 1 from information_schema.tables where table_schema = $1 and table_name = 'User'", [${JSON.stringify(schema)}]);
+            if (rows.length !== 1) throw new Error("Generated User table missing");
+          } finally { await client.end(); }
+        }
+      `], project);
+    } finally {
+      await runCommand(["bun", "-e", `
+        import { Client } from "pg";
+        const client = new Client({ connectionString: process.env.DIRECT_URL });
+        await client.connect();
+        try { await client.query('DROP SCHEMA IF EXISTS "${schema}" CASCADE'); } finally { await client.end(); }
+      `], project);
+    }
+  });
+
+  providerTest("Generated Next.js cache route uses live Upstash credentials", ["UPSTASH_REDIS_REST_URL", "UPSTASH_REDIS_REST_TOKEN"], async () => {
+    const name = `upstash-smoke-${randomUUID()}`;
+    await writePlan(await buildScaffoldPlan({
+      projectName: name, framework: "nextjs", dbTarget: "local", authTarget: "local", cachingTarget: "upstash",
+      extraPackages: [], upstashUrl: requiredEnv("UPSTASH_REDIS_REST_URL"), upstashToken: requiredEnv("UPSTASH_REDIS_REST_TOKEN"),
+    }), TMP_ROOT);
+    const project = join(TMP_ROOT, name);
+    await runCommand(["bun", "install"], project);
+    await runCommand(["bun", "-e", `
+      import { GET } from "./app/api/cache/route";
+      const response = await GET();
+      if (response.status !== 200 || (await response.json()).status !== "ok") throw new Error("Cache probe failed");
+    `], project);
+  });
+
   providerTest("Upstash Redis REST credentials can set, get, and delete a smoke key", [
     "UPSTASH_REDIS_REST_URL",
     "UPSTASH_REDIS_REST_TOKEN",
@@ -175,7 +235,7 @@ function providerTest(name: string, requiredKeys: string[], fn: () => Promise<vo
       ? `missing env: ${missing.join(", ")}`
       : "";
 
-  runner(reason ? `${name} (${reason})` : name, fn, 120_000);
+  runner(reason ? `${name} (${reason})` : name, fn, 180_000);
 }
 
 async function runCommand(command: string[], cwd: string) {
@@ -198,7 +258,9 @@ async function runCommand(command: string[], cwd: string) {
 }
 
 function childEnv() {
-  const env = { ...process.env, BUN_TMPDIR, NO_COLOR: "1" };
+  const env: Record<string, string | undefined> = { ...process.env, BUN_TMPDIR, NO_COLOR: "1" };
+  delete env.DATABASE_URL;
+  delete env.DIRECT_URL;
   for (const key of MANAGED_ENV_KEYS) {
     delete (env as any)[key];
   }
@@ -225,7 +287,15 @@ function redact(message: string) {
   let redacted = message;
   for (const key of MANAGED_ENV_KEYS) {
     const value = process.env[key];
-    if (value) redacted = redacted.split(value).join(`[redacted:${key}]`);
+    if (value) {
+      redacted = redacted.split(value).join(`[redacted:${key}]`);
+      if (key.includes("URL")) {
+        try {
+          const password = new URL(value).password;
+          if (password) redacted = redacted.split(password).join("[redacted:password]");
+        } catch { /* Not a connection URL. */ }
+      }
+    }
   }
   return redacted;
 }

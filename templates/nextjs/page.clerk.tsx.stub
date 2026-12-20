@@ -11,24 +11,19 @@ export default function Home() {
   useEffect(() => {
     async function testBackend() {
       try {
-        const res = await fetch("/api/health");
-        if (res.ok) {
-          const token = await getToken();
-          if (!token) {
-            setBackendStatus("Connected to Next.js API (Waiting for login to test auth)");
-            return;
-          }
-          // Assuming you have an /api/users route in Next.js to test auth
-          setBackendStatus("Connected! (Authentication token ready)");
-        } else {
-          setBackendStatus("Failed to connect to Next.js API.");
+        const token = await getToken();
+        if (!token) {
+          setBackendStatus("Waiting for login to test authentication");
+          return;
         }
+        const res = await fetch("/api/me", { headers: { Authorization: `Bearer ${token}` } });
+        setBackendStatus(res.ok ? "Connected! (Session verified by API)" : "Next.js API authentication failed.");
       } catch (err) {
         setBackendStatus("Next.js API is unreachable.");
       }
     }
     testBackend();
-  }, [getToken]);
+  }, [getToken, isSignedIn]);
 
   if (isSignedIn) {
     return (

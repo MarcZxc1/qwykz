@@ -114,6 +114,37 @@ for (const framework of frameworks) {
             }` : ""}
           `], project);
         }
+        if (framework === "nextjs" && authTarget !== "local") {
+          await run(["bun", "-e", `
+            import { mock, expect } from "bun:test";
+            mock.module("@clerk/backend", () => ({ verifyToken: async (token) => {
+              if (token === "invalid") throw new Error("Invalid token");
+              return { sub: token };
+            } }));
+            mock.module("@supabase/supabase-js", () => ({ createClient: () => ({ auth: { getUser: async (token) => ({
+              data: { user: token === "invalid" ? null : { id: token } }, error: token === "invalid" ? new Error("Invalid token") : null,
+            }) } }) }));
+            let role = "USER";
+            mock.module("./lib/prisma.ts", () => ({ prisma: { user: { findUnique: async ({ where }) =>
+              where.id === "account" ? { id: where.id, role } : null,
+            } } }));
+            const { GET } = await import("./app/api/me/route.ts");
+            const request = token => new Request("http://localhost/api/me", { headers: token ? { authorization: "Bearer " + token } : {} });
+            for (const [token, status] of [[null, 401], ["invalid", 401], ["account", 200]]) {
+              expect((await GET(request(token))).status).toBe(status);
+            }
+            ${buildAdmin ? `
+              const { requireAdmin } = await import("./lib/admin.ts");
+              expect((await requireAdmin(request(null))).status).toBe(401);
+              expect((await requireAdmin(request("missing"))).status).toBe(403);
+              expect((await requireAdmin(request("account"))).status).toBe(403);
+              role = "ADMIN";
+              expect((await requireAdmin(request("account"))).id).toBe("account");
+              role = "USER";
+              expect((await requireAdmin(request("account"))).status).toBe(403);
+            ` : ""}
+          `], project);
+        }
         if (buildAdmin && authTarget === "local" && ["express", "hono", "elysia"].includes(framework)) {
           await run(["bun", "-e", `
             import { mock, expect } from "bun:test";

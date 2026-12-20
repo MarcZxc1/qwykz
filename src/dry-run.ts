@@ -107,7 +107,7 @@ function redactSensitiveContent(content: string): string {
   return content
     .split("\n")
     .map((line) => {
-      const assignment = line.match(/^(\s*)((?:DATABASE|DIRECT|REDIS)_URL|[A-Z][A-Z0-9_]*(?:SECRET|PASSWORD|TOKEN|PRIVATE_KEY|ANON_KEY)[A-Z0-9_]*)(\s*[:=]).*$/);
+      const assignment = line.match(/^(\s*)((?:DATABASE|DIRECT|REDIS|UPSTASH_REDIS_REST)_URL|[A-Z][A-Z0-9_]*(?:SECRET|PASSWORD|TOKEN|PRIVATE_KEY|ANON_KEY)[A-Z0-9_]*)(\s*[:=]).*$/);
       if (assignment) return `${assignment[1]}${assignment[2]}${assignment[3]}<redacted>`;
       if (/POSTGRES_PASSWORD\s*:/.test(line)) {
         return line.replace(/(POSTGRES_PASSWORD\s*:\s*).+$/, "$1<redacted>");
