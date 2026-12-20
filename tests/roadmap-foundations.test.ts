@@ -52,8 +52,13 @@ describe("scaffold reliability", () => {
       const env = plan.files.find((file) => file.path === `${prefix}.env`)!.content;
       const compose = plan.files.find((file) => file.path === `${prefix}docker-compose.yml`)!.content;
       const parsed = Bun.YAML.parse(compose) as {
+        name: string;
         services: { "qwykz-db": { environment: { POSTGRES_PASSWORD: string } } };
       };
+      const expectedComposeName = framework === "monorepo"
+        ? "reliable-app-backend"
+        : "reliable-app";
+      expect(parsed.name).toBe(expectedComposeName);
       const password = new URL(env.match(/^DATABASE_URL="(.+)"$/m)![1]!).password;
       expect(password).toMatch(/^[a-f0-9]{24}$/);
       expect(parsed.services["qwykz-db"].environment.POSTGRES_PASSWORD).toBe(password);

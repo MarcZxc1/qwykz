@@ -72,9 +72,13 @@ export async function resolveDockerCompose(
   dbPort: number = 54320,
   redisPort: number = 63790
 ): Promise<string> {
-  let compose = `services:\n`;
-  let volumes = "";
   const containerPrefix = projectName.replace(/[\\/]/g, "-");
+  const composeProjectName = containerPrefix
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, "-")
+    .replace(/^[^a-z0-9]+/, "") || "qwykz";
+  let compose = `name: ${composeProjectName}\n\nservices:\n`;
+  let volumes = "";
 
   if (dbTarget === "docker") {
     compose += `  qwykz-db:

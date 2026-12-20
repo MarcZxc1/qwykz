@@ -1,3 +1,5 @@
+name: {{PROJECT_NAME}}
+
 services:
   qwykz-db:
     image: postgres:17-alpine

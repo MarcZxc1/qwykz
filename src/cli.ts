@@ -95,6 +95,12 @@ async function ensureLocalPostgresDatabase(projectName: string, cwd: string) {
 
 export async function runCommand(command: string[], cwd: string, ignoreFailure = false): Promise<string> {
   try {
+    // Prevent ambient parent shell database URLs from overriding the newly
+    // scaffolded project's own .env during setup commands (Prisma, SQLx, etc.).
+    const childEnv = { ...process.env };
+    delete childEnv.DATABASE_URL;
+    delete childEnv.DIRECT_URL;
+
     const proc = Bun.spawn({
       // Pass arguments directly instead of re-parsing them through a shell. This
       // preserves paths with spaces and avoids losing the child environment.
@@ -103,7 +109,7 @@ export async function runCommand(command: string[], cwd: string, ignoreFailure =
       stdout: isVerbose ? "inherit" : "pipe",
       stderr: isVerbose ? "inherit" : "pipe",
       stdin: "inherit",
-      env: { ...process.env },
+      env: childEnv,
     });
 
     const stdout = outputFrom(proc.stdout);
@@ -127,6 +133,22 @@ export async function runCommand(command: string[], cwd: string, ignoreFailure =
   }
 }
 
+async function startFreshDockerServices(
+  cwd: string,
+  s: any,
+  label = "Docker containers",
+) {
+  s.message(`🐳 Cleaning stale ${label} volumes...`);
+  try {
+    await runCommand(["docker", "compose", "down", "-v", "--remove-orphans"], cwd);
+  } catch (e) {}
+  s.message(`🐳 Booting up ${label}...`);
+  await runCommand(
+    ["docker", "compose", "up", "-d", "--wait", "--wait-timeout", "120"],
+    cwd,
+  );
+}
+
 async function runSetupCommands(
   options: Awaited<ReturnType<typeof promptForProjectOptions>>,
   s: any
@@ -143,15 +165,7 @@ async function runSetupCommands(
     }
 
     if (options.dbTarget === "docker" || options.cachingTarget === "docker") {
-      s.message("🐳 Cleaning stale Docker volumes...");
-      try {
-        await runCommand(["docker", "compose", "down", "-v", "--remove-orphans"], targetDir);
-      } catch (e) {}
-      s.message("🐳 Booting up Docker containers...");
-      await runCommand(
-        ["docker", "compose", "up", "-d", "--wait", "--wait-timeout", "120"],
-        targetDir,
-      );
+      await startFreshDockerServices(targetDir, s);
     }
 
     s.message("◓ Generating Prisma Client...");
@@ -173,8 +187,7 @@ async function runSetupCommands(
     
     if (["express", "hono", "elysia"].includes(options.backendFramework as string)) {
       if (options.dbTarget === "docker" || options.cachingTarget === "docker") {
-        s.message("🐳 Booting up Backend Docker containers...");
-        await runCommand(["docker", "compose", "up", "-d", "--wait", "--wait-timeout", "120"], backendDir);
+        await startFreshDockerServices(backendDir, s, "Backend Docker containers");
       }
       s.message("◓ Generating Prisma Client...");
       await runCommand(["bun", "run", "db:generate"], backendDir);
@@ -184,8 +197,7 @@ async function runSetupCommands(
       s.message("📦 Installing Laravel Composer dependencies...");
       await runCommand(["composer", "install", "--no-interaction"], backendDir);
       if (options.dbTarget === "docker" || options.cachingTarget === "docker") {
-        s.message("🐳 Booting up Backend Docker containers...");
-        await runCommand(["docker", "compose", "up", "-d", "--wait", "--wait-timeout", "120"], backendDir);
+        await startFreshDockerServices(backendDir, s, "Backend Docker containers");
       }
       s.message("🔑 Generating Laravel app key...");
       await runCommand(["php", "artisan", "key:generate", "--force", "-n"], backendDir, true);
@@ -193,8 +205,7 @@ async function runSetupCommands(
       await runCommand(["php", "artisan", "migrate", "--force", "-n"], backendDir, true);
     } else if (options.backendFramework === "python") {
       if (options.dbTarget === "docker" || options.cachingTarget === "docker") {
-        s.message("🐳 Booting up Backend Docker containers...");
-        await runCommand(["docker", "compose", "up", "-d", "--wait", "--wait-timeout", "120"], backendDir);
+        await startFreshDockerServices(backendDir, s, "Backend Docker containers");
       }
       s.message("📦 Creating Python virtual environment...");
       await runCommand(["python3", "-m", "venv", "venv"], backendDir);
@@ -203,15 +214,13 @@ async function runSetupCommands(
       await runCommand([pipCmd, "install", "-r", "requirements.txt"], backendDir);
     } else if (options.backendFramework === "go") {
       if (options.dbTarget === "docker" || options.cachingTarget === "docker") {
-        s.message("🐳 Booting up Backend Docker containers...");
-        await runCommand(["docker", "compose", "up", "-d", "--wait", "--wait-timeout", "120"], backendDir);
+        await startFreshDockerServices(backendDir, s, "Backend Docker containers");
       }
       s.message("📦 Installing Go modules...");
       await runCommand(["go", "mod", "tidy"], backendDir);
     } else if (options.backendFramework === "rust") {
       if (options.dbTarget === "docker" || options.cachingTarget === "docker") {
-        s.message("🐳 Booting up Backend Docker containers...");
-        await runCommand(["docker", "compose", "up", "-d", "--wait", "--wait-timeout", "120"], backendDir);
+        await startFreshDockerServices(backendDir, s, "Backend Docker containers");
       }
       s.message("🚀 Running database migrations (sqlx)...");
       await runCommand(["cargo", "sqlx", "migrate", "run"], backendDir);
@@ -253,8 +262,7 @@ async function runSetupCommands(
     await runCommand(["bun", "install"], targetDir);
   } else if (options.framework === "python") {
     if (options.dbTarget === "docker" || options.cachingTarget === "docker") {
-      s.message("🐳 Booting up Docker containers...");
-      await runCommand(["docker", "compose", "up", "-d", "--wait", "--wait-timeout", "120"], targetDir);
+      await startFreshDockerServices(targetDir, s);
     }
     if (options.dbTarget === "local") {
       s.message("📦 Ensuring local PostgreSQL database exists...");
@@ -267,8 +275,7 @@ async function runSetupCommands(
     await runCommand([pipCmd, "install", "-r", "requirements.txt"], targetDir, true);
   } else if (options.framework === "go") {
     if (options.dbTarget === "docker" || options.cachingTarget === "docker") {
-      s.message("🐳 Booting up Docker containers...");
-      await runCommand(["docker", "compose", "up", "-d", "--wait", "--wait-timeout", "120"], targetDir);
+      await startFreshDockerServices(targetDir, s);
     }
     if (options.dbTarget === "local") {
       s.message("📦 Ensuring local PostgreSQL database exists...");
@@ -278,8 +285,7 @@ async function runSetupCommands(
     await runCommand(["go", "mod", "tidy"], targetDir);
   } else if (options.framework === "rust") {
     if (options.dbTarget === "docker" || options.cachingTarget === "docker") {
-      s.message("🐳 Booting up Docker containers...");
-      await runCommand(["docker", "compose", "up", "-d", "--wait", "--wait-timeout", "120"], targetDir);
+      await startFreshDockerServices(targetDir, s);
     }
     s.message("📦 Setting up Database & Migrations (this may take a minute)...");
     await runCommand(["cargo", "install", "sqlx-cli"], targetDir, true);
