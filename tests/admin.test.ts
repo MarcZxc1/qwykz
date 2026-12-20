@@ -231,7 +231,9 @@ describe("opt-in Admin module", () => {
     const guard = framework === "elysia" ? "src/routes/admin.routes.ts" : "src/middlewares/admin.guard.ts";
     expect(files.get(guard)).toContain("prisma.user.findUnique");
     expect(files.get("scripts/enroll-admin-user.ts")).toContain("prisma.user.create");
+    expect(files.get("scripts/provision-admin.ts")).toBeUndefined();
     expect(files.get("package.json")).toContain('"admin:enroll"');
+    expect(files.get("package.json")).not.toContain('"admin:provision"');
   });
 
   it.each(["react", "vue"] as const)("gets the current Clerk token for each %s Admin request", async (framework) => {
@@ -262,4 +264,65 @@ describe("opt-in Admin module", () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+
+  it.each(["web-react", "web-vue"] as const)(
+    "skips admin email and password prompts for standalone SPA preset %s",
+    async (preset) => {
+      const child = Bun.spawn(["bun", "-e", `
+        import { mock, expect } from "bun:test";
+        process.argv.push("--admin", "--ci", "none");
+        const selections = ["preset", ${JSON.stringify(preset)}, "standard"];
+        const password = mock(async () => "ShouldNotBeCalled!");
+        mock.module("@clack/prompts", () => ({
+          text: async () => "spa-admin-app", select: async () => selections.shift(),
+          password,
+          intro() {}, outro() {}, cancel() {}, isCancel: () => false, confirm: async () => true,
+        }));
+        const { promptForProjectOptions } = await import("./src/prompts");
+        const result = await promptForProjectOptions();
+        expect(result.adminModule).toBe(true);
+        expect(password).toHaveBeenCalledTimes(0);
+        expect(result.adminEmail).toBeUndefined();
+        expect(result.adminPassword).toBeUndefined();
+      `], { stderr: "pipe", stdout: "ignore" });
+      const [code, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+      if (code !== 0) throw new Error(stderr);
+    },
+  );
+
+  it.each(["clerk", "supabase", "local"] as const)(
+    "prompts admin credentials in custom-stack mode only for local auth (%s)",
+    async (authTarget) => {
+      const child = Bun.spawn(["bun", "-e", `
+        import { mock, expect } from "bun:test";
+        process.argv.push("--ci", "none");
+        const authTarget = ${JSON.stringify(authTarget)};
+        const selections = ["custom", "backend", "express", "docker", authTarget, "none", "standard"];
+        const texts = ["custom-admin-app", "Owner@Example.com"];
+        const confirms = [false, false, false, true]; // zod, helmet, cors, includeAdmin
+        const password = mock(async () => "CustomPass123!");
+        mock.module("@clack/prompts", () => ({
+          text: async () => texts.shift(),
+          select: async () => selections.shift(),
+          confirm: async () => confirms.shift(),
+          password,
+          intro() {}, outro() {}, cancel() {}, isCancel: () => false,
+        }));
+        const { promptForProjectOptions } = await import("./src/prompts");
+        const result = await promptForProjectOptions();
+        expect(result.adminModule).toBe(true);
+        if (authTarget === "local") {
+          expect(password).toHaveBeenCalledTimes(2);
+          expect(result.adminEmail).toBe("owner@example.com");
+          expect(result.adminPassword).toBe("CustomPass123!");
+        } else {
+          expect(password).toHaveBeenCalledTimes(0);
+          expect(result.adminEmail).toBeUndefined();
+          expect(result.adminPassword).toBeUndefined();
+        }
+      `], { stderr: "pipe", stdout: "ignore" });
+      const [code, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+      if (code !== 0) throw new Error(stderr);
+    },
+  );
 });

@@ -8,6 +8,9 @@ import { tmpdir } from "node:os";
 const ROOT = import.meta.dir.replace("/tests", "");
 const CLI_PATH = join(ROOT, "src/index.ts");
 const RUN_RUNTIME_SMOKE = process.env.QWYKZ_RUN_RUNTIME_SMOKE === "1";
+const SMOKE_ADMIN = process.env.QWYKZ_SMOKE_ADMIN === "1";
+const SMOKE_ADMIN_EMAIL = "smoke-admin@example.com";
+const SMOKE_ADMIN_PASSWORD = "SmokeAdminPassword!123";
 const FILTER = process.env.QWYKZ_SMOKE_FILTER?.split(",").map((item) => item.trim()).filter(Boolean) ?? [];
 const TMP_ROOT = join(tmpdir(), "qwykz-runtime-smoke");
 const BUN_TMPDIR = join(TMP_ROOT, "bun-tmp");
@@ -100,6 +103,9 @@ describe("runtime smoke matrix definition", () => {
           }
         }
       }
+    }
+    for (const backend of [...BACKENDS, "nextjs"] as const) {
+      expect(adminProvisionCommand(backend)).toBeTruthy();
     }
   });
 });
@@ -427,6 +433,55 @@ async function assertAuthFlow(spec: SmokeSpec) {
     password,
   });
   expect(login.status).toBe(200);
+
+  if (SMOKE_ADMIN) {
+    const userBody = JSON.parse(login.body) as { token?: string; access_token?: string };
+    const userToken = userBody.token ?? userBody.access_token;
+    expect(userToken).toBeTruthy();
+
+    const forbidden = await curl([
+      `${baseUrl}/api/admin/stats`,
+      "-H",
+      `Authorization: Bearer ${userToken}`,
+    ]);
+    expect(forbidden.status).toBe(403);
+
+    const adminLogin = await postJson(`${baseUrl}/api/auth/login`, {
+      email: SMOKE_ADMIN_EMAIL,
+      password: SMOKE_ADMIN_PASSWORD,
+    });
+    expect(adminLogin.status).toBe(200);
+    const adminBody = JSON.parse(adminLogin.body) as { token?: string; access_token?: string };
+    const adminToken = adminBody.token ?? adminBody.access_token;
+    expect(adminToken).toBeTruthy();
+
+    const stats = await curl([
+      `${baseUrl}/api/admin/stats`,
+      "-H",
+      `Authorization: Bearer ${adminToken}`,
+    ]);
+    expect(stats.status).toBe(200);
+    const parsedStats = JSON.parse(stats.body) as { users?: { admin?: number } };
+    expect(parsedStats.users?.admin ?? 0).toBeGreaterThanOrEqual(1);
+  }
+}
+
+function adminProvisionCommand(backend: BackendFramework | "nextjs"): string {
+  switch (backend) {
+    case "express":
+    case "hono":
+    case "elysia":
+    case "nextjs":
+      return "bun run admin:provision";
+    case "python":
+      return "venv/bin/python -m scripts.provision_admin";
+    case "go":
+      return "go run ./cmd/provision-admin";
+    case "rust":
+      return "cargo run --bin provision_admin";
+    case "laravel":
+      return "php artisan qwykz:provision-admin";
+  }
 }
 
 async function generateProject(spec: SmokeSpec) {
@@ -434,8 +489,9 @@ async function generateProject(spec: SmokeSpec) {
   const experimentalFlag = ["laravel", "nextjs"].includes(spec.backend)
     ? " --experimental"
     : "";
+  const adminFlag = SMOKE_ADMIN ? " --admin" : "";
   await runShell(
-    `bun run ${CLI_PATH} --yes --name ${specProjectName(spec)} ${spec.flags}${experimentalFlag}`,
+    `bun run ${CLI_PATH} --yes --name ${specProjectName(spec)} ${spec.flags}${experimentalFlag}${adminFlag}`,
     TMP_ROOT,
   );
 }
@@ -458,30 +514,25 @@ async function runSetup(spec: SmokeSpec) {
     await runShell("bun install", specWorkingDir(spec));
     await runShell("bun run db:generate", specWorkingDir(spec));
     await runShell("bun run db:push", specWorkingDir(spec));
-    return;
-  }
-
-  if (spec.backend === "python") {
+  } else if (spec.backend === "python") {
     const python = spec.kind === "fullstack" ? "python3" : "python";
     await runShell(`${python} -m venv venv`, specWorkingDir(spec));
     await runShell("venv/bin/pip install -r requirements.txt", specWorkingDir(spec));
-    return;
-  }
-
-  if (spec.backend === "go") {
+  } else if (spec.backend === "go") {
     await runShell("go mod tidy", specWorkingDir(spec));
-    return;
-  }
-
-  if (spec.backend === "rust") {
+  } else if (spec.backend === "rust") {
     await runShell("cargo sqlx migrate run", specWorkingDir(spec));
-    return;
-  }
-
-  if (spec.backend === "laravel") {
+  } else if (spec.backend === "laravel") {
     await runShell("composer install --no-interaction", specWorkingDir(spec));
     await runShell("php artisan key:generate --force -n", specWorkingDir(spec));
     await runShell("php artisan migrate --force -n", specWorkingDir(spec));
+  }
+
+  if (SMOKE_ADMIN) {
+    await runShell(
+      `QWYKZ_ADMIN_EMAIL=${JSON.stringify(SMOKE_ADMIN_EMAIL)} QWYKZ_ADMIN_PASSWORD=${JSON.stringify(SMOKE_ADMIN_PASSWORD)} ${adminProvisionCommand(spec.backend)}`,
+      specWorkingDir(spec),
+    );
   }
 }
 

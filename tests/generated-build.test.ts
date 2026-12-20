@@ -155,6 +155,30 @@ for (const framework of frameworks) {
             `}
           `], project);
         }
+        if (buildAdmin && authTarget === "local" && ["express", "hono", "elysia", "nextjs", "monorepo"].includes(framework)) {
+          const provisionCwd = framework === "monorepo" ? join(project, "backend") : project;
+          const prismaModule = framework === "nextjs" ? "./lib/prisma.ts" : "./src/lib/prisma.ts";
+          await run(["bun", "-e", `
+            import { mock, expect } from "bun:test";
+            let upserted = null;
+            let disconnected = false;
+            process.env.QWYKZ_ADMIN_EMAIL = "BuildAdmin@Example.com";
+            process.env.QWYKZ_ADMIN_PASSWORD = "BuildAdminPass!123";
+            mock.module(${JSON.stringify(prismaModule)}, () => ({
+              prisma: {
+                user: { upsert: async (args) => { upserted = args; return args.create; } },
+                $disconnect: async () => { disconnected = true; },
+              },
+            }));
+            await import("./scripts/provision-admin.ts");
+            expect(disconnected).toBe(true);
+            expect(upserted?.where?.email).toBe("buildadmin@example.com");
+            expect(upserted?.create?.role).toBe("ADMIN");
+            expect(upserted?.update?.role).toBe("ADMIN");
+            expect(upserted?.create?.password).toBeString();
+            expect(upserted?.create?.password).not.toBe("BuildAdminPass!123");
+          `], provisionCwd);
+        }
         if (["express", "hono", "elysia", "nextjs"].includes(framework) && authTarget === "local") {
           // A profile created without local credentials must never reach the
           // password verifier or authenticate. Run in its own process so module
