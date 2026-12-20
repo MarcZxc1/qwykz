@@ -1,6 +1,12 @@
 import { injectVariables, readTemplate } from "../../template-engine";
 import type { AuthTarget, CachingTarget, DbTarget, ExtraPackage } from "../../types";
 
+export function resolveBackendPort(framework?: string): number {
+  if (framework === "laravel" || framework === "python") return 8000;
+  if (framework === "rust") return 8080;
+  return 3000;
+}
+
 export async function resolveEnvFile(
   dbTarget: DbTarget,
   projectName: string,
@@ -9,7 +15,8 @@ export async function resolveEnvFile(
   authTarget: AuthTarget = "local",
   cachingTarget: CachingTarget = "none",
   dbPort: number = 54320,
-  redisPort: number = 63790
+  redisPort: number = 63790,
+  appPort: number = resolveBackendPort(),
 ): Promise<string> {
   const variantMap: Record<string, string> = {
     supabase: "express/env.supabase.txt",
@@ -19,6 +26,7 @@ export async function resolveEnvFile(
   };
 
   const raw = await readTemplate(variantMap[dbTarget] || "express/env.local.txt");
+  const serverVars = { JWT_SECRET: jwtSecret, APP_PORT: String(appPort) };
 
   let authVars = "";
   if (authTarget === "clerk") {
@@ -35,7 +43,7 @@ export async function resolveEnvFile(
   }
 
   if (dbTarget === "supabase" || dbTarget === "neon") {
-    return injectVariables(raw, { JWT_SECRET: jwtSecret }) + authVars + cachingVars;
+    return injectVariables(raw, serverVars) + authVars + cachingVars;
   }
 
   const dbName = projectName.replace(/[\\/]/g, "-");
@@ -43,7 +51,7 @@ export async function resolveEnvFile(
   if (dbTarget === "docker") {
     return injectVariables(raw, {
       PROJECT_NAME: dbName,
-      JWT_SECRET: jwtSecret,
+      ...serverVars,
       DB_PASSWORD: dbPassword,
       DB_PORT: dbPort.toString()
     }) + authVars + cachingVars;
@@ -52,7 +60,7 @@ export async function resolveEnvFile(
   // local
   return injectVariables(raw, {
     PROJECT_NAME: dbName,
-    JWT_SECRET: jwtSecret,
+    ...serverVars,
   }) + authVars + cachingVars;
 }
 
