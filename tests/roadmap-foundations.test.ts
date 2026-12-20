@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { buildScaffoldPlan, writePlan } from "../src/generator";
+import { resolveDockerCompose, resolveEnvFile } from "../src/generator/shared/runtime";
 import type { ProjectOptions, ScaffoldPlan } from "../src/types";
 
 const CLI_PATH = join(import.meta.dir, "..", "src", "index.ts");
@@ -26,6 +27,39 @@ function filePlan(files: ScaffoldPlan["files"]): ScaffoldPlan {
 }
 
 describe("scaffold reliability", () => {
+  test.each(["012345678901234567890123", "123456789012345678901234", "abc123def456abc123def456"])(
+    "Docker preserves the exact generated PostgreSQL password (%s)", async (password) => {
+      const env = await resolveEnvFile("docker", "credential-test", "jwt-secret", password);
+      const compose = await resolveDockerCompose("credential-test", password, "docker", "none");
+      const parsed = Bun.YAML.parse(compose) as {
+        services: { "qwykz-db": { environment: { POSTGRES_PASSWORD: string }; healthcheck: { test: string[] } } };
+      };
+      const database = parsed.services["qwykz-db"];
+      expect(database.environment.POSTGRES_PASSWORD).toBe(password);
+      expect(new URL(env.match(/^DATABASE_URL="(.+)"$/m)![1]!).password).toBe(password);
+      expect(database.healthcheck.test[0]).toBe("CMD-SHELL");
+      expect(database.healthcheck.test[1]).toContain('PGPASSWORD="$$POSTGRES_PASSWORD" psql -h qwykz-db');
+      expect(database.healthcheck.test[1]).toContain('SELECT 1');
+    },
+  );
+
+  test.each(["express", "hono", "elysia", "nextjs", "python", "go", "rust", "monorepo"])(
+    "%s Docker scaffold uses the provisioned password in its application connection URL", async (framework) => {
+      const plan = await buildScaffoldPlan(projectOptions({
+        framework, dbTarget: "docker", frontendFramework: "react", backendFramework: "rust",
+      }));
+      const prefix = framework === "monorepo" ? "backend/" : "";
+      const env = plan.files.find((file) => file.path === `${prefix}.env`)!.content;
+      const compose = plan.files.find((file) => file.path === `${prefix}docker-compose.yml`)!.content;
+      const parsed = Bun.YAML.parse(compose) as {
+        services: { "qwykz-db": { environment: { POSTGRES_PASSWORD: string } } };
+      };
+      const password = new URL(env.match(/^DATABASE_URL="(.+)"$/m)![1]!).password;
+      expect(password).toMatch(/^[a-f0-9]{24}$/);
+      expect(parsed.services["qwykz-db"].environment.POSTGRES_PASSWORD).toBe(password);
+    },
+  );
+
   test("monorepo package names are valid and unique across workspaces", async () => {
     for (const backendFramework of ["express", "hono", "elysia"]) {
       for (const frontendFramework of ["react", "vue"]) {

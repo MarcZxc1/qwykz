@@ -9,12 +9,18 @@ services:
     pids_limit: 200
     environment:
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: {{DB_PASSWORD}}
-      POSTGRES_DB: {{PROJECT_NAME}}
+      # An initialized PostgreSQL volume retains its stored password.
+      POSTGRES_PASSWORD: "{{DB_PASSWORD}}"
+      POSTGRES_DB: "{{PROJECT_NAME}}"
     ports:
       - "127.0.0.1:54320:5432"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d {{PROJECT_NAME}}"]
+      # Use the service network address to exercise password authentication.
+      test:
+        - CMD-SHELL
+        - >-
+          PGPASSWORD="$$POSTGRES_PASSWORD" psql -h qwykz-db
+          -U "$$POSTGRES_USER" -d "$$POSTGRES_DB" -w -tAc 'SELECT 1'
       interval: 5s
       timeout: 5s
       retries: 12

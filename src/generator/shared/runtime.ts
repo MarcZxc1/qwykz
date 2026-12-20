@@ -87,12 +87,18 @@ export async function resolveDockerCompose(
     pids_limit: 200
     environment:
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: ${dbPassword}
-      POSTGRES_DB: ${containerPrefix}
+      # An initialized PostgreSQL volume retains its stored password.
+      POSTGRES_PASSWORD: ${JSON.stringify(dbPassword)}
+      POSTGRES_DB: ${JSON.stringify(containerPrefix)}
     ports:
       - "127.0.0.1:${dbPort}:5432"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d ${containerPrefix}"]
+      # Use the service network address to exercise password authentication.
+      test:
+        - CMD-SHELL
+        - >-
+          PGPASSWORD="$$POSTGRES_PASSWORD" psql -h qwykz-db
+          -U "$$POSTGRES_USER" -d "$$POSTGRES_DB" -w -tAc 'SELECT 1'
       interval: 5s
       timeout: 5s
       retries: 12
