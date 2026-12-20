@@ -1,6 +1,7 @@
 import { Elysia } from "elysia";
 import { prisma } from "../lib/prisma";
 import { mutateAdminUser } from "../lib/admin-users";
+import { createAdminUser } from "../lib/admin-create-user";
 import { authMiddleware } from "../middlewares/auth.middleware";
 import { HttpError } from "../middlewares/error.middleware";
 
@@ -29,6 +30,14 @@ export const adminRouter = new Elysia({ prefix: "/api/admin" })
       orderBy: { createdAt: "desc" },
     });
     return { users };
+  })
+  .post("/users", async ({ body, user: authUser, set }) => {
+    const result = await createAdminUser(
+      authUser.id,
+      body as Record<string, unknown> | undefined,
+    );
+    set.status = result.status;
+    return result.body;
   })
   .patch("/users/:id/role", async ({ params, body, user: authUser, set }) => {
     const role = (body as { role?: string } | undefined)?.role;

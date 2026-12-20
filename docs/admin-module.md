@@ -13,6 +13,7 @@ The backend exposes these endpoints:
 | --- | --- | --- |
 | GET | `/api/admin/stats` | Total users and role counts |
 | GET | `/api/admin/users` | User list without password fields |
+| POST | `/api/admin/users` | Create a user (or enroll a provider profile on Clerk/Supabase) |
 | PATCH | `/api/admin/users/:id/role` | Promote or demote a user |
 | DELETE | `/api/admin/users/:id` | Delete a user |
 

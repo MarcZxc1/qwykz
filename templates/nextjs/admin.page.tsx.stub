@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 
 interface AdminUser {
   id: string;
@@ -17,6 +17,11 @@ export default function AdminPage() {
   const [admins, setAdmins] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [creating, setCreating] = useState(false);
+  const [newName, setNewName] = useState("");
+  const [newEmail, setNewEmail] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [newRole, setNewRole] = useState<"USER" | "ADMIN">("USER");
 
   const errorMessage = (cause: unknown) =>
     cause instanceof Error ? cause.message : "Admin request failed.";
@@ -49,6 +54,38 @@ export default function AdminPage() {
     loadData(accessToken).catch((cause) => setError(cause instanceof Error ? cause.message : "Could not load admin data."))
       .finally(() => setLoading(false));
   }, []);
+
+  const createUser = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!token) return;
+    setCreating(true);
+    setError(null);
+    try {
+      const response = await fetch("/api/admin/users", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: newName.trim(),
+          email: newEmail.trim(),
+          password: newPassword,
+          role: newRole,
+        }),
+      });
+      if (!response.ok) {
+        const body = await response.json().catch(() => null) as { error?: string } | null;
+        throw new Error(body?.error || `Could not create user (${response.status}).`);
+      }
+      setNewName("");
+      setNewEmail("");
+      setNewPassword("");
+      setNewRole("USER");
+      await loadData(token);
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      setCreating(false);
+    }
+  };
 
   const changeRole = async (user: AdminUser) => {
     if (!token) return;
@@ -83,6 +120,21 @@ export default function AdminPage() {
           <section className="grid gap-4 sm:grid-cols-2">
             <article className="rounded-xl bg-white p-6 shadow-sm"><h2>Total users</h2><p className="text-3xl font-bold">{total}</p></article>
             <article className="rounded-xl bg-white p-6 shadow-sm"><h2>Administrators</h2><p className="text-3xl font-bold">{admins}</p></article>
+          </section>
+          <section className="rounded-xl bg-white p-6 shadow-sm">
+            <h2 className="text-lg font-semibold">Create user</h2>
+            <form onSubmit={(event) => void createUser(event)} className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+              <input type="text" required minLength={2} placeholder="Full name" value={newName} onChange={(event) => setNewName(event.target.value)} className="rounded-md border border-gray-300 px-3 py-2 text-sm" />
+              <input type="email" required placeholder="user@example.com" value={newEmail} onChange={(event) => setNewEmail(event.target.value)} className="rounded-md border border-gray-300 px-3 py-2 text-sm" />
+              <input type="password" required minLength={8} placeholder="Password (min 8 chars)" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} className="rounded-md border border-gray-300 px-3 py-2 text-sm" />
+              <select value={newRole} onChange={(event) => setNewRole(event.target.value as "USER" | "ADMIN")} className="rounded-md border border-gray-300 px-3 py-2 text-sm">
+                <option value="USER">USER</option>
+                <option value="ADMIN">ADMIN</option>
+              </select>
+              <button type="submit" disabled={creating} className="rounded-md bg-gray-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">
+                {creating ? "Creating..." : "Create user"}
+              </button>
+            </form>
           </section>
           <section className="overflow-x-auto rounded-xl bg-white shadow-sm">
             <table className="min-w-full divide-y divide-gray-200">

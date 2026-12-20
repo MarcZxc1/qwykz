@@ -17,6 +17,11 @@ const totalUsers = ref(0)
 const adminCount = ref(0)
 const loading = ref(true)
 const pendingId = ref<string | null>(null)
+const creating = ref(false)
+const newName = ref('')
+const newEmail = ref('')
+const newPassword = ref('')
+const newRole = ref<'USER' | 'ADMIN'>('USER')
 const error = ref<string | null>(null)
 const apiUrl = `${import.meta.env.VITE_API_URL.replace(/\/?$/, '/')}api/admin`
 
@@ -48,6 +53,36 @@ const loadData = async () => {
     error.value = cause instanceof Error ? cause.message : 'Could not load admin data.'
   } finally {
     loading.value = false
+  }
+}
+
+const createUser = async () => {
+  creating.value = true
+  error.value = null
+  try {
+    const response = await adminFetch('/users', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: newName.value.trim(),
+        email: newEmail.value.trim(),
+        password: newPassword.value,
+        role: newRole.value,
+      }),
+    })
+    if (!response.ok) {
+      const body = await response.json().catch(() => null) as { error?: string; detail?: string } | null
+      throw new Error(body?.error || body?.detail || `Could not create user (${response.status}).`)
+    }
+    newName.value = ''
+    newEmail.value = ''
+    newPassword.value = ''
+    newRole.value = 'USER'
+    await loadData()
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : 'Could not create user.'
+  } finally {
+    creating.value = false
   }
 }
 
@@ -105,6 +140,21 @@ watch(() => props.token, () => void loadData(), { immediate: true })
         <section class="grid gap-4 sm:grid-cols-2">
           <article class="rounded-xl bg-white p-6 shadow-sm"><h2 class="text-sm text-gray-600">Total users</h2><p class="mt-2 text-3xl font-bold">{{ totalUsers }}</p></article>
           <article class="rounded-xl bg-white p-6 shadow-sm"><h2 class="text-sm text-gray-600">Administrators</h2><p class="mt-2 text-3xl font-bold">{{ adminCount }}</p></article>
+        </section>
+        <section class="rounded-xl bg-white p-6 shadow-sm">
+          <h2 class="text-lg font-semibold">Create user</h2>
+          <form class="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5" @submit.prevent="void createUser()">
+            <input v-model="newName" type="text" required minlength="2" placeholder="Full name" class="rounded-md border border-gray-300 px-3 py-2 text-sm" />
+            <input v-model="newEmail" type="email" required placeholder="user@example.com" class="rounded-md border border-gray-300 px-3 py-2 text-sm" />
+            <input v-model="newPassword" type="password" required minlength="8" placeholder="Password (min 8 chars)" class="rounded-md border border-gray-300 px-3 py-2 text-sm" />
+            <select v-model="newRole" class="rounded-md border border-gray-300 px-3 py-2 text-sm">
+              <option value="USER">USER</option>
+              <option value="ADMIN">ADMIN</option>
+            </select>
+            <button type="submit" :disabled="creating" class="rounded-md bg-gray-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">
+              {{ creating ? 'Creating...' : 'Create user' }}
+            </button>
+          </form>
         </section>
         <section class="overflow-x-auto rounded-xl bg-white shadow-sm">
           <table class="min-w-full divide-y divide-gray-200">

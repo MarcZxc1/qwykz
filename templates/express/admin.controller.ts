@@ -2,6 +2,7 @@ import type { Response, NextFunction } from "express";
 import type { AuthRequest } from "../middlewares/auth.middleware";
 import { prisma } from "../lib/prisma";
 import { mutateAdminUser } from "../lib/admin-users";
+import { createAdminUser } from "../lib/admin-create-user";
 import { HttpError } from "../middlewares/error.middleware";
 
 /**
@@ -36,6 +37,7 @@ export async function listAllUsers(_req: AuthRequest, res: Response, next: NextF
       select: {
         id: true,
         email: true,
+        name: true,
         role: true,
         createdAt: true,
       },
@@ -43,6 +45,19 @@ export async function listAllUsers(_req: AuthRequest, res: Response, next: NextF
     });
 
     res.json({ users });
+  } catch (error) {
+    next(error);
+  }
+}
+
+/**
+ * POST /api/admin/users
+ * Create a new user account as an administrator.
+ */
+export async function createUser(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const result = await createAdminUser(req.user!.id, req.body);
+    res.status(result.status).json(result.body);
   } catch (error) {
     next(error);
   }

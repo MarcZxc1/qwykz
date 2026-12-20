@@ -258,6 +258,8 @@ describe("opt-in Admin module", () => {
       expect(await Bun.file(join(project, "app/Http/Controllers/Api/AdminController.php")).exists()).toBe(true);
       expect(await Bun.file(join(project, "database/migrations/2026_12_20_000000_add_role_to_users_table.php")).exists()).toBe(true);
       expect((await Bun.file(join(project, "routes/api.php")).text())).toContain("auth:sanctum");
+      expect((await Bun.file(join(project, "routes/api.php")).text())).toContain("Route::post('/users'");
+      expect((await Bun.file(join(project, "app/Http/Controllers/Api/AdminController.php")).text())).toContain("createUser");
       expect((await Bun.file(join(project, "routes/console.php")).text())).toContain("qwykz:promote-admin");
       expect((await Bun.file(join(project, "routes/console.php")).text())).toContain("qwykz:provision-admin");
     } finally {
@@ -325,4 +327,48 @@ describe("opt-in Admin module", () => {
       if (code !== 0) throw new Error(stderr);
     },
   );
+
+  it("generates POST /api/admin/users across all backends and Create user UI across frontends", async () => {
+    const backendChecks: Array<[ProjectOptions["framework"], string, string]> = [
+      ["express", "src/routes/admin.routes.ts", 'adminRouter.post("/users"'],
+      ["express", "src/lib/admin-create-user.ts", "argon2"],
+      ["hono", "src/routes/admin.routes.ts", 'adminRouter.post("/users"'],
+      ["elysia", "src/routes/admin.routes.ts", '.post("/users"'],
+      ["nextjs", "app/api/admin/users/route.ts", "export async function POST"],
+      ["nextjs", "lib/admin-create-user.ts", "bcryptjs"],
+      ["python", "app/api/routes/admin.py", '@router.post("/users"'],
+      ["go", "cmd/api/main.go", 'admin.Post("/users", handlers.AdminCreateUser)'],
+      ["go", "internal/handlers/admin.go", "func AdminCreateUser"],
+      ["rust", "src/main.rs", ".post(admin::create_user)"],
+      ["rust", "src/api/handlers/admin.rs", "pub async fn create_user"],
+    ];
+
+    for (const [framework, path, snippet] of backendChecks) {
+      const plan = await build(framework, { adminModule: true });
+      const files = new Map(plan.files.map(({ path: p, content }) => [p, content]));
+      expect(files.get(path)).toContain(snippet);
+    }
+
+    // Managed auth Node backends expose POST /api/admin/users without importing argon2
+    for (const framework of ["express", "hono", "elysia"] as const) {
+      const plan = await build(framework, { authTarget: "clerk", adminModule: true });
+      const files = new Map(plan.files.map(({ path: p, content }) => [p, content]));
+      expect(files.get("src/lib/admin-create-user.ts")).toBeDefined();
+      expect(files.get("src/lib/admin-create-user.ts")).not.toContain("argon2");
+    }
+
+    // Frontend Admin UIs include Create user form wired to POST /api/admin/users
+    const uiChecks: Array<[ProjectOptions["framework"], string, ProjectOptions["authTarget"]]> = [
+      ["react", "src/components/AdminPanel.tsx", "supabase"],
+      ["vue", "src/components/AdminPanel.vue", "clerk"],
+      ["nextjs", "app/admin/page.tsx", "local"],
+    ];
+    for (const [framework, path, authTarget] of uiChecks) {
+      const plan = await build(framework, { authTarget, adminModule: true });
+      const files = new Map(plan.files.map(({ path: p, content }) => [p, content]));
+      const ui = files.get(path)!;
+      expect(ui).toContain("Create user");
+      expect(ui).toContain("POST");
+    }
+  });
 });

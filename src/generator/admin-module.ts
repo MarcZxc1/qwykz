@@ -85,6 +85,11 @@ async function addNodeAdmin(
   }
   await updateText(targetDir, serverPath, server);
   await writeTemplate(targetDir, "src/lib/admin-users.ts", "admin/prisma/admin-users.ts");
+  await writeTemplate(
+    targetDir,
+    "src/lib/admin-create-user.ts",
+    authTarget === "local" ? "admin/prisma/admin-create-local.ts" : "admin/prisma/admin-create-managed.ts",
+  );
   await writeTemplate(targetDir, "scripts/promote-admin.ts", "express/promote-admin.ts");
 
   const packagePath = join(targetDir, "package.json");
@@ -144,6 +149,7 @@ async function addGoAdmin(targetDir: string): Promise<void> {
     "\tadmin := api.Group(\"/admin\", middleware.RequireRole(models.RoleAdmin))\n" +
       "\tadmin.Get(\"/stats\", handlers.AdminStats)\n" +
       "\tadmin.Get(\"/users\", handlers.AdminListUsers)\n" +
+      "\tadmin.Post(\"/users\", handlers.AdminCreateUser)\n" +
       "\tadmin.Patch(\"/users/:id/role\", handlers.AdminUpdateUserRole)\n" +
       "\tadmin.Delete(\"/users/:id\", handlers.AdminDeleteUser)\n\n" +
       "\t// Example protected route showing RBAC usage\n",
@@ -179,7 +185,7 @@ async function addRustAdmin(targetDir: string): Promise<void> {
       "            \"/api/admin\",\n" +
       "            Router::new()\n" +
       "                .route(\"/stats\", get(admin::stats))\n" +
-      "                .route(\"/users\", get(admin::list_users))\n" +
+      "                .route(\"/users\", get(admin::list_users).post(admin::create_user))\n" +
       "                .route(\"/users/:id/role\", patch(admin::update_user_role))\n" +
       "                .route(\"/users/:id\", delete(admin::delete_user)),\n" +
       "        )\n",
@@ -365,6 +371,7 @@ async function addFrontendAdmin(
 async function addNextAdmin(targetDir: string): Promise<void> {
   await writeTemplate(targetDir, "lib/admin.ts", "nextjs/admin.lib.ts");
   await writeTemplate(targetDir, "lib/admin-users.ts", "admin/prisma/admin-users.ts");
+  await writeTemplate(targetDir, "lib/admin-create-user.ts", "admin/prisma/admin-create-nextjs.ts");
   await writeTemplate(targetDir, "scripts/promote-admin.ts", "nextjs/promote-admin.ts");
   await writeTemplate(targetDir, "scripts/provision-admin.ts", "nextjs/provision-admin.ts");
   await writeTemplate(targetDir, "app/api/admin/stats/route.ts", "nextjs/admin.stats.route.ts");

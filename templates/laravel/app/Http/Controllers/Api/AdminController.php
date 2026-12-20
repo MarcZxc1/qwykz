@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rule;
 
 class AdminController extends Controller
@@ -29,6 +30,32 @@ class AdminController extends Controller
                 ->latest()
                 ->get(),
         ]);
+    }
+
+    public function createUser(Request $request)
+    {
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'min:2', 'max:100'],
+            'email' => ['required', 'email'],
+            'password' => ['required', 'string', 'min:8', 'max:128'],
+            'role' => ['sometimes', Rule::in(['USER', 'ADMIN'])],
+        ]);
+
+        $email = strtolower(trim($validated['email']));
+        if (User::where('email', $email)->exists()) {
+            return response()->json(['error' => 'A user with this email already exists'], 409);
+        }
+
+        $user = new User();
+        $user->name = trim($validated['name']);
+        $user->email = $email;
+        $user->password = Hash::make($validated['password']);
+        $user->role = $validated['role'] ?? 'USER';
+        $user->save();
+
+        return response()->json([
+            'user' => $user->only(['id', 'name', 'email', 'role', 'created_at']),
+        ], 201);
     }
 
     public function updateRole(Request $request, string $id)

@@ -3,9 +3,12 @@ package handlers
 import (
 	"database/sql"
 	"errors"
+	"net/mail"
+	"strings"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
+	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 
 	"qwykz-app/internal/database"
@@ -14,6 +17,13 @@ import (
 
 type roleUpdate struct {
 	Role models.Role `json:"role"`
+}
+
+type adminCreateUserInput struct {
+	Name     string      `json:"name"`
+	Email    string      `json:"email"`
+	Password string      `json:"password"`
+	Role     models.Role `json:"role"`
 }
 
 func AdminStats(c *fiber.Ctx) error {
@@ -43,6 +53,54 @@ func AdminListUsers(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to retrieve users"})
 	}
 	return c.JSON(fiber.Map{"users": users})
+}
+
+func AdminCreateUser(c *fiber.Ctx) error {
+	var body adminCreateUserInput
+	if err := c.BodyParser(&body); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Invalid request body"})
+	}
+	name := strings.TrimSpace(body.Name)
+	email := strings.ToLower(strings.TrimSpace(body.Email))
+	parsedEmail, emailErr := mail.ParseAddress(email)
+	role := body.Role
+	if role == "" {
+		role = models.RoleUser
+	}
+	if len([]rune(name)) < 2 || len([]rune(name)) > 100 || emailErr != nil || parsedEmail.Address != email || len(body.Password) < 8 || len(body.Password) > 128 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Invalid name, email, or password"})
+	}
+	if role != models.RoleUser && role != models.RoleAdmin {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Invalid role. Must be USER or ADMIN."})
+	}
+	subject, _ := c.Locals("userID").(string)
+	actorID, err := uuid.Parse(subject)
+	if err != nil {
+		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "Administrator access is required"})
+	}
+	var actor models.User
+	if err := database.DB.Select("role").First(&actor, "id = ?", actorID).Error; err != nil || actor.Role != models.RoleAdmin {
+		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "Administrator access is required"})
+	}
+	var count int64
+	database.DB.Model(&models.User{}).Where("email = ?", email).Count(&count)
+	if count > 0 {
+		return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": "A user with this email already exists"})
+	}
+	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(body.Password), bcrypt.DefaultCost)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to hash password"})
+	}
+	user := models.User{
+		Name:     name,
+		Email:    email,
+		Password: string(hashedPassword),
+		Role:     role,
+	}
+	if err := database.DB.Create(&user).Error; err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to create user"})
+	}
+	return c.Status(fiber.StatusCreated).JSON(fiber.Map{"user": user})
 }
 
 func AdminUpdateUserRole(c *fiber.Ctx) error {
