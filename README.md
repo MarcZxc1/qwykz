@@ -129,7 +129,7 @@ qwykz --yes \
 | `--list-presets` | List all curated stack presets and exit |
 | `--ci <target>` | Generate a stack-tailored CI workflow (`github` writes `.github/workflows/ci.yml`, `none` skips) |
 | `--admin` | Add opt-in Admin module with role-protected endpoints, UI, and initial admin provisioning |
-| `--admin-email`, `--admin-password` | Initial admin credentials for local & Supabase Auth provisioning (`QWYKZ_ADMIN_*` env fallbacks) |
+| `--admin-email`, `--admin-password` | Initial admin credentials for local, Supabase & Clerk Auth provisioning (`QWYKZ_ADMIN_*` env fallbacks) |
 | `--supabase-db-url`, `--supabase-direct-url` | Populate Supabase PostgreSQL `DATABASE_URL` / `DIRECT_URL` in `.env` (`QWYKZ_SUPABASE_*` env fallbacks) |
 | `--supabase-url`, `--supabase-anon-key` | Populate Supabase Auth URL & anon key in backend/frontend `.env` |
 | `--clerk-publishable-key`, `--clerk-secret-key` | Populate Clerk Auth keys in backend/frontend `.env` |

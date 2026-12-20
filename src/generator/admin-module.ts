@@ -107,6 +107,9 @@ async function addNodeAdmin(
     if (authTarget === "supabase") {
       await writeTemplate(targetDir, "scripts/provision-admin.ts", "express/provision-admin.supabase.ts");
       packageJson.scripts["admin:provision"] = "bun run scripts/provision-admin.ts";
+    } else if (authTarget === "clerk") {
+      await writeTemplate(targetDir, "scripts/provision-admin.ts", "express/provision-admin.clerk.ts");
+      packageJson.scripts["admin:provision"] = "bun run scripts/provision-admin.ts";
     }
   }
   await writeFile(packagePath, `${JSON.stringify(packageJson, null, 2)}\n`);
@@ -280,8 +283,21 @@ export function supportsSupabaseAdminProvisioning(options: ProjectOptions): bool
   return false;
 }
 
+export function supportsClerkAdminProvisioning(options: ProjectOptions): boolean {
+  if (options.authTarget !== "clerk") return false;
+  if (NODE_BACKENDS.has(options.framework)) return true;
+  if (options.framework === "monorepo" && options.backendFramework && NODE_BACKENDS.has(options.backendFramework)) {
+    return true;
+  }
+  return false;
+}
+
 export function supportsAdminProvisioning(options: ProjectOptions): boolean {
-  return supportsLocalAdminProvisioning(options) || supportsSupabaseAdminProvisioning(options);
+  return (
+    supportsLocalAdminProvisioning(options) ||
+    supportsSupabaseAdminProvisioning(options) ||
+    supportsClerkAdminProvisioning(options)
+  );
 }
 
 export function canRunAutomaticAdminProvisioning(options: ProjectOptions): boolean {
@@ -289,6 +305,9 @@ export function canRunAutomaticAdminProvisioning(options: ProjectOptions): boole
   if (!supportsAdminProvisioning(options)) return false;
   if (options.authTarget === "supabase") {
     return Boolean(options.supabaseUrl && options.supabaseAnonKey);
+  }
+  if (options.authTarget === "clerk") {
+    return Boolean(options.clerkSecretKey);
   }
   return true;
 }

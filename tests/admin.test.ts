@@ -231,9 +231,10 @@ describe("opt-in Admin module", () => {
     const guard = framework === "elysia" ? "src/routes/admin.routes.ts" : "src/middlewares/admin.guard.ts";
     expect(files.get(guard)).toContain("prisma.user.findUnique");
     expect(files.get("scripts/enroll-admin-user.ts")).toContain("prisma.user.create");
-    expect(files.get("scripts/provision-admin.ts")).toBeUndefined();
+    expect(files.get("scripts/provision-admin.ts")).toContain("CLERK_SECRET_KEY");
+    expect(files.get("scripts/provision-admin.ts")).not.toContain("argon2");
     expect(files.get("package.json")).toContain('"admin:enroll"');
-    expect(files.get("package.json")).not.toContain('"admin:provision"');
+    expect(files.get("package.json")).toContain('"admin:provision"');
   });
 
   it.each(["react", "vue"] as const)("gets the current Clerk token for each %s Admin request", async (framework) => {
@@ -301,15 +302,15 @@ describe("opt-in Admin module", () => {
         const authTarget = ${JSON.stringify(authTarget)};
         const selections = ["custom", "backend", "express", "docker", authTarget, "none", "standard"];
         const texts = authTarget === "supabase"
-          ? ["custom-admin-app", "https://demo.supabase.co", "Owner@Example.com"]
+          ? ["custom-admin-app", "https://demo.example.invalid", "Owner@Example.com"]
           : authTarget === "clerk"
-            ? ["custom-admin-app", "pk_test_demo"]
+            ? ["custom-admin-app", "pk_test_demo", "Owner@Example.com"]
             : ["custom-admin-app", "Owner@Example.com"];
         const confirms = [false, false, false, true]; // zod, helmet, cors, includeAdmin
         const passwordAnswers = authTarget === "supabase"
           ? ["anon-key-demo", "CustomPass123!", "CustomPass123!"]
           : authTarget === "clerk"
-            ? ["sk_test_demo"]
+            ? ["sk_test_demo", "CustomPass123!", "CustomPass123!"]
             : ["CustomPass123!", "CustomPass123!"];
         const password = mock(async () => passwordAnswers.shift());
         mock.module("@clack/prompts", () => ({
@@ -328,16 +329,16 @@ describe("opt-in Admin module", () => {
           expect(result.adminPassword).toBe("CustomPass123!");
         } else if (authTarget === "supabase") {
           expect(password).toHaveBeenCalledTimes(3);
-          expect(result.supabaseUrl).toBe("https://demo.supabase.co");
+          expect(result.supabaseUrl).toBe("https://demo.example.invalid");
           expect(result.supabaseAnonKey).toBe("anon-key-demo");
           expect(result.adminEmail).toBe("owner@example.com");
           expect(result.adminPassword).toBe("CustomPass123!");
         } else {
-          expect(password).toHaveBeenCalledTimes(1);
+          expect(password).toHaveBeenCalledTimes(3);
           expect(result.clerkPublishableKey).toBe("pk_test_demo");
           expect(result.clerkSecretKey).toBe("sk_test_demo");
-          expect(result.adminEmail).toBeUndefined();
-          expect(result.adminPassword).toBeUndefined();
+          expect(result.adminEmail).toBe("owner@example.com");
+          expect(result.adminPassword).toBe("CustomPass123!");
         }
       `], { stderr: "pipe", stdout: "ignore" });
       const [code, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
@@ -378,6 +379,35 @@ describe("opt-in Admin module", () => {
       expect(files.get(".env")).toContain(`DATABASE_URL="${testDbUrl}"`);
       expect(files.get(".qwykz-manifest.json")).not.toContain(testAnonKey);
       expect(files.get(".qwykz-manifest.json")).not.toContain(dbToken);
+      expect(files.get(".qwykz-manifest.json")).not.toContain(testAdminSecret);
+    },
+  );
+
+  it.each(["express", "hono", "elysia"] as const)(
+    "generates Clerk Auth admin:provision script using Clerk Backend API without argon2 (%s)",
+    async (framework) => {
+      const testPubKey = ["pk", "test", "fixture", "pub"].join("_");
+      const testSecKey = ["sk", "test", "fixture", "sec"].join("_");
+      const testAdminSecret = ["Fixture", "Clerk", "Admin", "1!"].join("-");
+      const plan = await build(framework, {
+        authTarget: "clerk",
+        adminModule: true,
+        clerkPublishableKey: testPubKey,
+        clerkSecretKey: testSecKey,
+        adminEmail: "clerk-admin@example.invalid",
+        adminPassword: testAdminSecret,
+        recordPrompts: true,
+      });
+      const files = new Map(plan.files.map(({ path, content }) => [path, content]));
+      const provision = files.get("scripts/provision-admin.ts");
+      expect(provision).toBeDefined();
+      expect(provision).toContain("https://api.clerk.com/v1/users");
+      expect(provision).toContain("CLERK_SECRET_KEY");
+      expect(provision).not.toContain("argon2");
+      expect(files.get("package.json")).toContain('"admin:provision"');
+      expect(files.get(".env")).toContain(`CLERK_PUBLISHABLE_KEY="${testPubKey}"`);
+      expect(files.get(".env")).toContain(`CLERK_SECRET_KEY="${testSecKey}"`);
+      expect(files.get(".qwykz-manifest.json")).not.toContain(testSecKey);
       expect(files.get(".qwykz-manifest.json")).not.toContain(testAdminSecret);
     },
   );
@@ -504,6 +534,93 @@ describe("opt-in Admin module", () => {
         });
         const [code, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
         if (code !== 0) throw new Error(`Mode ${mode} failed:\n${stderr}`);
+      }
+    } finally {
+      await rm(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("executes generated Clerk Auth provision-admin.ts for new user creation and existing user reuse", async () => {
+    const plan = await build("express", {
+      authTarget: "clerk",
+      adminModule: true,
+    });
+    const scriptContent = plan.files.find((f) => f.path === "scripts/provision-admin.ts")?.content;
+    expect(scriptContent).toBeDefined();
+
+    const tempRoot = await mkdtemp(join(tmpdir(), "qwykz-clerk-prov-"));
+    try {
+      await mkdir(join(tempRoot, "scripts"), { recursive: true });
+      await mkdir(join(tempRoot, "src/lib"), { recursive: true });
+      const scriptPath = join(tempRoot, "scripts/provision-admin.ts");
+      const prismaStubPath = join(tempRoot, "src/lib/prisma.ts");
+      await writeFile(scriptPath, scriptContent!);
+      await writeFile(prismaStubPath, "export const prisma = {};\n");
+
+      for (const mode of ["create", "existing"] as const) {
+        const clerkSecret = ["sk", "test", "runtime", "fixture"].join("_");
+        const adminInput = ["Fixture", "Clerk", "Run", "1!"].join("-");
+        const child = Bun.spawn(["bun", "-e", `
+          import { mock, expect } from "bun:test";
+          const mode = ${JSON.stringify(mode)};
+          const upserts: any[] = [];
+          const requests: Array<{ url: string; method: string }> = [];
+          let disconnected = false;
+          globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+            const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+            const method = init?.method ?? "GET";
+            requests.push({ url, method });
+            if (method === "GET" && url.startsWith("https://api.clerk.com/v1/users?")) {
+              if (mode === "existing") {
+                return new Response(JSON.stringify([{ id: "user_existing_99" }]), { status: 200 });
+              }
+              return new Response(JSON.stringify([]), { status: 200 });
+            }
+            if (method === "POST" && url === "https://api.clerk.com/v1/users") {
+              return new Response(JSON.stringify({ id: "user_created_42" }), { status: 200 });
+            }
+            if (method === "PATCH" && url === "https://api.clerk.com/v1/users/user_existing_99/metadata") {
+              return new Response(JSON.stringify({ id: "user_existing_99" }), { status: 200 });
+            }
+            return new Response("unexpected", { status: 500 });
+          }) as typeof fetch;
+          mock.module(${JSON.stringify(prismaStubPath)}, () => ({
+            prisma: {
+              user: {
+                upsert: async (args: any) => {
+                  upserts.push(args);
+                  return args.create;
+                },
+              },
+              $disconnect: async () => {
+                disconnected = true;
+              },
+            },
+          }));
+          await import(${JSON.stringify(scriptPath)});
+          expect(disconnected).toBe(true);
+          expect(upserts).toHaveLength(1);
+          const expectedId = mode === "create" ? "user_created_42" : "user_existing_99";
+          expect(upserts[0].where).toEqual({ id: expectedId });
+          expect(upserts[0].create).toEqual({ id: expectedId, email: "admin@clerk.invalid", name: "Admin", role: "ADMIN" });
+          expect(upserts[0].update).toEqual({ email: "admin@clerk.invalid", role: "ADMIN" });
+          if (mode === "create") {
+            expect(requests.map((r) => r.method)).toEqual(["GET", "POST"]);
+          } else {
+            expect(requests.map((r) => r.method)).toEqual(["GET", "PATCH"]);
+          }
+        `], {
+          stderr: "pipe",
+          stdout: "pipe",
+          env: {
+            ...process.env,
+            CLERK_SECRET_KEY: clerkSecret,
+            QWYKZ_ADMIN_EMAIL: "Admin@Clerk.Invalid",
+            QWYKZ_ADMIN_PASSWORD: adminInput,
+          },
+        });
+        const [code, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+        if (code !== 0) throw new Error(`Clerk mode ${mode} failed:\n${stderr}`);
       }
     } finally {
       await rm(tempRoot, { recursive: true, force: true });

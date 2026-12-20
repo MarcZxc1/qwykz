@@ -1,11 +1,11 @@
-# Spec: Managed Auth/DB Credential Prompts & Supabase Admin Provisioning
+# Spec: Managed Auth/DB Credential Prompts & Managed Admin Provisioning (Supabase + Clerk)
 
 ## 1. Goal
 
 Improve interactive and CLI scaffolding UX when selecting **Supabase** (database or auth) or **Clerk** (auth):
 1. Prompt for provider credentials during scaffolding and write them directly into the generated `.env` files (keeping `.env.example` placeholder-only).
 2. Allow automatic setup (`Run the setup commands now?`) when a real Supabase `DATABASE_URL` is supplied.
-3. For **Supabase Auth** + `--admin` (Express, Hono, Elysia standalone or monorepo), prompt for initial admin **email**, **password**, and **password confirmation** before scaffolding, generate `scripts/provision-admin.ts`, and automatically provision the Supabase Auth user + PostgreSQL `ADMIN` record during setup without requiring a `SUPABASE_SERVICE_ROLE_KEY`.
+3. For **Supabase Auth** or **Clerk Auth** + `--admin` (Express, Hono, Elysia standalone or monorepo), prompt for initial admin **email**, **password**, and **password confirmation** before scaffolding, generate `scripts/provision-admin.ts`, and automatically provision the provider user + PostgreSQL `ADMIN` record during setup.
 
 ## 2. CLI & Prompt Contract
 
@@ -25,18 +25,28 @@ Improve interactive and CLI scaffolding UX when selecting **Supabase** (database
 - **`dbTarget === "supabase"`**: prompts for optional `Supabase DATABASE_URL` (`postgres://` or `postgresql://`) and, when supplied, optional `Supabase DIRECT_URL` (defaults to `DATABASE_URL`). Leaving blank retains safe placeholders.
 - **`authTarget === "supabase"`**: prompts for optional `Supabase Project URL` (`https://...`) and masked `Supabase Anon Key`. Leaving blank retains safe placeholders.
 - **`authTarget === "clerk"`**: prompts for optional `Clerk Publishable Key` and (for non-SPA stacks) masked `Clerk Secret Key`. Leaving blank retains safe placeholders.
-- **Admin provisioning (`--admin` on `authTarget === "supabase"` for Express/Hono/Elysia standalone or monorepo)**:
+- **Admin provisioning (`--admin` on `authTarget === "supabase"` or `authTarget === "clerk"` for Express/Hono/Elysia standalone or monorepo)**:
   - Prompts for required `Admin account email`, masked `Admin account password` (min 8 chars), and masked `Confirm admin account password` (same UX as local auth).
-  - Clerk continues to use `admin:enroll` + `admin:promote` (no password prompt).
+  - Automatic provisioning during setup runs when provider credentials are populated (`SUPABASE_URL` + `SUPABASE_ANON_KEY` for Supabase; `CLERK_SECRET_KEY` for Clerk).
 
-## 3. Supabase Auth Admin Provisioning Contract (`scripts/provision-admin.ts`)
+## 3. Managed Auth Admin Provisioning Contract (`scripts/provision-admin.ts`)
 
+### Supabase Auth
 - Generated for Express, Hono, and Elysia when `adminModule === true && authTarget === "supabase"`, exposed as `"admin:provision": "bun run scripts/provision-admin.ts"` (alongside `admin:enroll` and `admin:promote`).
 - Reads `SUPABASE_URL` and `SUPABASE_ANON_KEY` from `.env`, and `QWYKZ_ADMIN_EMAIL` / `QWYKZ_ADMIN_PASSWORD` (or `ADMIN_EMAIL` / `ADMIN_PASSWORD`) from environment variables.
 - Calls `supabase.auth.signUp({ email, password, options: { data: { name: "Admin" } } })`.
-- If the account already exists in Supabase Auth, falls back to `supabase.auth.signInWithPassword({ email, password })` to resolve the user's UUID.
+- If the account already exists in Supabase Auth (or returns empty `identities`), falls back to `supabase.auth.signInWithPassword({ email, password })` to resolve the user's UUID.
 - Upserts the resolved Supabase user ID in PostgreSQL via Prisma with `role: "ADMIN"` (`password` remains `null` in PostgreSQL).
 - Does **not** require or store `SUPABASE_SERVICE_ROLE_KEY`.
+
+### Clerk Auth
+- Generated for Express, Hono, and Elysia when `adminModule === true && authTarget === "clerk"`, exposed as `"admin:provision": "bun run scripts/provision-admin.ts"` (alongside `admin:enroll` and `admin:promote`).
+- Reads `CLERK_SECRET_KEY` from `.env`, and `QWYKZ_ADMIN_EMAIL` / `QWYKZ_ADMIN_PASSWORD` (or `ADMIN_EMAIL` / `ADMIN_PASSWORD`) from environment variables.
+- Looks up an existing Clerk user by email (`GET https://api.clerk.com/v1/users?email_address=<email>`).
+  - If found, updates `public_metadata: { role: "admin" }` via `PATCH https://api.clerk.com/v1/users/:id/metadata` and reuses that Clerk user ID.
+  - If not found, creates the user via `POST https://api.clerk.com/v1/users` with `{ email_address: [email], password, public_metadata: { role: "admin" } }`.
+- Upserts the resolved Clerk user ID in PostgreSQL via Prisma with `role: "ADMIN"` (`password` remains `null` in PostgreSQL).
+- Requires no extra npm dependencies beyond the stack's existing Clerk setup (uses built-in `fetch`).
 
 ## 4. Security & Invariants
 
@@ -47,6 +57,6 @@ Improve interactive and CLI scaffolding UX when selecting **Supabase** (database
 ## 5. Acceptance Criteria
 
 1. Supplying Supabase or Clerk credentials interactively or via flags writes them into backend `.env` and frontend `.env` (while keeping `.env.example` placeholder-only and `.qwykz-manifest.json` / `AGENTS.md` / `--dry-run` free of secrets).
-2. Enabling `--admin` with `authTarget === "supabase"` on Express/Hono/Elysia generates `scripts/provision-admin.ts` using `@supabase/supabase-js` (no `argon2`, no `SUPABASE_SERVICE_ROLE_KEY`) and prompts for admin email + password + confirmation in interactive mode.
-3. `scripts/provision-admin.ts` for Supabase Auth is verified via mocked `@supabase/supabase-js` + Prisma tests covering both new signup and existing-user fallback.
-4. Full verification triad (`tsc --noEmit`, `validate:templates`, `bun run test`), `build:bin`, `sync:web`, and PR CI pass with 0 failures.
+2. Enabling `--admin` with `authTarget === "supabase"` or `authTarget === "clerk"` on Express/Hono/Elysia generates `scripts/provision-admin.ts` (without `argon2` or `SUPABASE_SERVICE_ROLE_KEY`) and prompts for admin email + password + confirmation in interactive mode.
+3. Both Supabase Auth and Clerk Auth `scripts/provision-admin.ts` scripts are verified via mocked runtime tests covering both new user creation and existing-user reuse/fallback.
+4. Full verification triad (`tsc --noEmit`, `validate:templates`, `bun run test`), generated builds, `build:bin`, `sync:web`, and PR CI pass with 0 failures.
