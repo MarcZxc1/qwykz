@@ -70,9 +70,16 @@ for (const framework of frameworks) {
             import { Hono } from "hono";
             mock.module("@clerk/backend", () => ({ verifyToken: async (token) => {
               if (token === "invalid") throw new Error("Invalid token");
-              return { sub: "test-user", role: token };
+              return { sub: token };
             } }));
-            mock.module("./src/lib/prisma.ts", () => ({ prisma: { user: { findMany: async () => [] } } }));
+            mock.module("./src/lib/prisma.ts", () => ({
+              prisma: {
+                user: {
+                  findUnique: async ({ where }) => ({ role: where.id }),
+                  findMany: async () => [],
+                },
+              },
+            }));
             const { userRouter } = await import("./src/routes/user.routes.ts");
             const { errorHandler } = await import("./src/middlewares/error.middleware.ts");
             const app = new Hono().onError(errorHandler).route("/api/users", userRouter);
@@ -86,7 +93,14 @@ for (const framework of frameworks) {
           await run(["bun", "-e", `
             import { mock, expect } from "bun:test";
             import { Elysia } from "elysia";
-            mock.module("./src/lib/prisma.ts", () => ({ prisma: { user: { findMany: async () => [] } } }));
+            mock.module("./src/lib/prisma.ts", () => ({
+              prisma: {
+                user: {
+                  findUnique: async ({ where }) => ({ role: where.id }),
+                  findMany: async () => [],
+                },
+              },
+            }));
             const { userRouter } = await import("./src/routes/user.routes.ts");
             const { errorHandler } = await import("./src/middlewares/error.middleware.ts");
             const app = new Elysia().onError(errorHandler).get("/api/health", () => "ok").use(userRouter);
@@ -94,7 +108,7 @@ for (const framework of frameworks) {
             expect((await app.handle(new Request("http://localhost/api/users/"))).status).toBe(401);
             ${authTarget === "local" ? `const { sign } = await import("jsonwebtoken");
             for (const [role, status] of [["USER", 403], ["ADMIN", 200]]) {
-              const token = sign({ sub: "test-user", role }, process.env.JWT_SECRET);
+              const token = sign({ sub: role, role }, process.env.JWT_SECRET);
               const response = await app.handle(new Request("http://localhost/api/users/", { headers: { authorization: "Bearer " + token } }));
               expect(response.status).toBe(status);
             }` : ""}

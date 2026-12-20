@@ -1,6 +1,7 @@
 import { Elysia } from "elysia";
 import { verifyToken } from "@clerk/backend";
 import { HttpError } from "./error.middleware";
+import { prisma } from "../lib/prisma";
 
 export const authMiddleware = new Elysia().derive({ as: "scoped" }, async ({ request }) => {
   const authHeader = request.headers.get("authorization");
@@ -25,8 +26,15 @@ export const authMiddleware = new Elysia().derive({ as: "scoped" }, async ({ req
 
 export const requireRole = (roles: string[]) => new Elysia()
   .use(authMiddleware)
-  .onBeforeHandle(({ user }) => {
-    if (!user.role || !roles.includes(user.role)) {
+  .onBeforeHandle(async ({ user }) => {
+    if (!user) {
+      throw new HttpError(401, "Authentication required");
+    }
+    const account = await prisma.user.findUnique({
+      where: { id: user.id },
+      select: { role: true },
+    });
+    if (!account || !roles.includes(account.role)) {
       throw new HttpError(403, "Forbidden: Insufficient role permissions");
     }
   })

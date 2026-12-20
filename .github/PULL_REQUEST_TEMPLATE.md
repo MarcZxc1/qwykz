@@ -15,4 +15,5 @@
 - [ ] `bun run test` passed
 - [ ] `bun run build:bin` refreshed `~/.local/bin/qwykz` (if templates or CLI changed)
 - [ ] `bun run sync:web` + `qwykz-web` lint/build passed (if matrix, presets, version, or CLI flags changed)
+- [ ] `verification/STATUS.md` (and `verification/runs/` for L2–L4 checks) updated with factual verification evidence
 - [ ] `graphify update .` run (if code changed)

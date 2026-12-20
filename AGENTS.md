@@ -34,6 +34,7 @@ Core principles:
 | `templates/` | Embedded templates for every supported stack |
 | `scripts/` | Validation scripts (`validate-templates.ts`, `generate-capability-matrix.ts`) |
 | `tests/` | Unit, CLI, E2E, matrix, and validation tests |
+| `verification/` | Evidence-based verification ledger (`README.md`, `STATUS.md`, `runs/`) |
 
 ---
 
@@ -72,6 +73,11 @@ bun run test
 ```
 
 When touching templates or CLI flags, also run `bun run build:bin` to refresh `~/.local/bin/qwykz` and verify generated build/audit checks when applicable.
+
+### Step 4.5: Verification Ledger (`verification/`)
+Never claim a framework, stack combination, or feature is working unless verified at the stated level (`L0`–`L4` defined in `verification/README.md`):
+1. Update `verification/STATUS.md` when verification status or known gaps change, stating the exact verification level (`L0`–`L4`), commit SHA, and any unverified/partial boundaries honestly.
+2. Record L2–L4 verification runs (real builds, local runtime/Docker smoke, live provider tests) in `verification/runs/YYYY-MM-DD-<topic>.md` with exact commands, pass/skip/fail counts, and zero credentials.
 
 ### Step 5: GitHub PR Hygiene
 - Work on focused branches off `origin/main` (`feat/...`, `fix/...`, `docs/...`, `test/...`).

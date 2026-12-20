@@ -801,4 +801,123 @@ describe("opt-in Admin module", () => {
     expect(formatted).toContain("Session Pooler");
     expect(formatted).not.toContain("npm registry access");
   });
+
+  it.each(["express", "hono", "elysia"] as const)(
+    "enforces persisted DB roles in requireRole for %s across local, supabase, and clerk",
+    async (framework) => {
+      for (const authTarget of ["local", "supabase", "clerk"] as const) {
+        const plan = await build(framework, { authTarget });
+        const middlewareFile = plan.files.find((f) => f.path === "src/middlewares/auth.middleware.ts")?.content;
+        const errorFile = plan.files.find((f) => f.path === "src/middlewares/error.middleware.ts")?.content;
+        expect(middlewareFile).toBeDefined();
+        expect(errorFile).toBeDefined();
+        expect(middlewareFile).toContain("prisma.user.findUnique");
+
+        const tempRoot = await mkdtemp(join(tmpdir(), `qwykz-role-${framework}-${authTarget}-`));
+        try {
+          await mkdir(join(tempRoot, "src/middlewares"), { recursive: true });
+          await mkdir(join(tempRoot, "src/lib"), { recursive: true });
+          const mwPath = join(tempRoot, "src/middlewares/auth.middleware.ts");
+          const prismaPath = join(tempRoot, "src/lib/prisma.ts");
+          await writeFile(join(tempRoot, "src/middlewares/error.middleware.ts"), errorFile!);
+          await writeFile(join(tempRoot, "src/lib/prisma.ts"), "export const prisma = {};\n");
+          await writeFile(mwPath, middlewareFile!);
+
+          const child = Bun.spawn(["bun", "-e", `
+            import { expect, mock } from "bun:test";
+            const framework = ${JSON.stringify(framework)};
+            let currentRole: string | null = "ADMIN";
+            const queries: string[] = [];
+            mock.module(${JSON.stringify(prismaPath)}, () => ({
+              prisma: {
+                user: {
+                  findUnique: async (args: any) => {
+                    queries.push(args.where.id);
+                    return currentRole ? { role: currentRole } : null;
+                  },
+                },
+              },
+            }));
+            mock.module("jsonwebtoken", () => ({
+              verify: () => ({ sub: "u-1", role: "ADMIN" }),
+            }));
+            mock.module("@supabase/supabase-js", () => ({
+              createClient: () => ({
+                auth: {
+                  getUser: async () => ({ data: { user: { id: "u-1", role: "authenticated" } }, error: null }),
+                },
+              }),
+            }));
+            mock.module("@clerk/express", () => ({
+              requireAuth: () => (_req: any, _res: any, next: any) => next(),
+              getAuth: () => ({ userId: "u-1", sessionClaims: {} }),
+            }));
+            mock.module("@clerk/backend", () => ({
+              verifyToken: async () => ({ sub: "u-1" }),
+            }));
+            mock.module("elysia", () => ({
+              Elysia: class MockElysia {
+                _beforeHandle: any;
+                derive() { return this; }
+                use() { return this; }
+                onBeforeHandle(fn: any) { this._beforeHandle = fn; return this; }
+                as() { return this; }
+              },
+            }));
+
+            const { requireRole } = await import(${JSON.stringify(mwPath)});
+            const tokenRoleClaim = ${authTarget === "supabase" ? '"authenticated"' : authTarget === "clerk" ? '"user"' : '"ADMIN"'};
+
+            async function invoke(roleInDb: string | null) {
+              currentRole = roleInDb;
+              if (framework === "express") {
+                const handler = requireRole(["ADMIN"]);
+                let passed: unknown = "unset";
+                const req = { user: { id: "u-1", role: tokenRoleClaim } };
+                await handler(req, {}, (err?: unknown) => { passed = err; });
+                return passed === undefined ? 200 : (passed as { statusCode: number }).statusCode;
+              }
+              if (framework === "hono") {
+                const handler = requireRole(["ADMIN"]);
+                let nextCalled = false;
+                const vars = new Map<string, any>([["user", { id: "u-1", role: tokenRoleClaim }]]);
+                const c = { get: (k: string) => vars.get(k), set: (k: string, v: any) => vars.set(k, v) };
+                try {
+                  await handler(c, async () => { nextCalled = true; });
+                  return nextCalled ? 200 : 500;
+                } catch (err) {
+                  return (err as { statusCode: number }).statusCode;
+                }
+              }
+              const guard = requireRole(["ADMIN"]);
+              try {
+                await guard._beforeHandle({ user: { id: "u-1", role: tokenRoleClaim } });
+                return 200;
+              } catch (err) {
+                return (err as { statusCode: number }).statusCode;
+              }
+            }
+
+            expect(await invoke("ADMIN")).toBe(200);
+            expect(await invoke("USER")).toBe(403);
+            expect(await invoke(null)).toBe(403);
+            expect(queries).toEqual(["u-1", "u-1", "u-1"]);
+          `], {
+            stderr: "pipe",
+            stdout: "pipe",
+            env: {
+              ...process.env,
+              JWT_SECRET: "fixture-jwt-secret",
+              SUPABASE_URL: "https://demo.example.invalid",
+              SUPABASE_ANON_KEY: "fixture-anon-key",
+            },
+          });
+          const [code, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+          if (code !== 0) throw new Error(`${framework}/${authTarget} failed:\n${stderr}`);
+        } finally {
+          await rm(tempRoot, { recursive: true, force: true });
+        }
+      }
+    },
+  );
 });
