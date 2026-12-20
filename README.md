@@ -19,7 +19,7 @@
 [![Supabase](https://img.shields.io/badge/Supabase-%233ECF8E.svg?style=for-the-badge&logo=supabase&logoColor=white)](https://supabase.com/)
 [![TailwindCSS](https://img.shields.io/badge/Tailwind_CSS-%2338B2AC.svg?style=for-the-badge&logo=tailwind-css&logoColor=white)](https://tailwindcss.com/)
 
-A lightning-fast, inspectable multi-stack project scaffolder built with [Bun](https://bun.sh) for developers, teams, and AI-assisted workflows.
+A fast, inspectable multi-stack project scaffolder built with [Bun](https://bun.sh). Stop spending AI tokens regenerating repetitive boilerplate so your workflow can focus on system design, payment gateways, architectural tradeoffs, and production reliability.
 
 [Installation](#installation) • [Usage](#usage) • [Features](#features) • [Docs Hub](#documentation) • [Contributing](#contributing)
 
@@ -29,9 +29,15 @@ A lightning-fast, inspectable multi-stack project scaffolder built with [Bun](ht
 
 ## Why qwykz?
 
-Starting a project shouldn't require an hour of repetitive setup: configuring databases, wiring auth, tuning environment variables, and explaining project structure to AI assistants from scratch.
+Every new backend, frontend, or fullstack app repeats the same undifferentiated setup: database clients, auth middleware, CORS and security headers, Docker Compose configs, CI workflows, environment templates, and role-protected admin endpoints.
 
-**qwykz** turns repeated architectural setup into an inspectable scaffold. Choose your stack; qwykz builds your project in an isolated staging workspace, generates an exact package audit, records decisions in `.qwykz-manifest.json`, and leaves an `AGENTS.md` context pack for you and your AI coding tools.
+Having an AI assistant regenerate that boilerplate from scratch burns tokens, introduces drift between projects, and crowds out the work that actually makes software reliable.
+
+**qwykz** eliminates repetitive setup so AI-assisted development can spend its token and engineering budget where it matters:
+- **Less Boilerplate, Lower Token Spend**: Generate tested auth, database, caching, and API plumbing in one command instead of burning LLM context windows rewriting starter files.
+- **Focus on Harder Engineering**: Start directly at domain logic, system design, payment gateway integration, data-consistency tradeoffs, failure recovery, and runtime stability.
+- **Inspectable & Repeatable Baseline**: Builds files in an isolated staging workspace, pins direct npm dependency versions per release, records choices in `.qwykz-manifest.json`, and checks combinations against `capability-matrix.json` before touching disk.
+- **Immediate Agent Orientation (`AGENTS.md`)**: Generates a concise project guide with exact routes, commands, and constraints so coding agents start productive work without scanning or guessing repo conventions.
 
 ---
 
@@ -62,7 +68,8 @@ bun install -g qwykz
 - **Educational Scaffolding & Hands-On Learning (`--learn`)**:
   - **Standard Mode**: Generates a tailored `LEARN.md` companion guide explaining the entry point, setup steps, request lifecycle flow, framework syntax & methods, and extension guidelines.
   - **Hands-On Mode (`--learn`)**: For developers mastering a new stack. Generates directory structures and configs with zero business boilerplate, providing a feature-based `GUIDE.md` milestone curriculum (pure English concepts, architectural best practices, exact methods to use, and verification commands without spoon-feeding).
-- **AI-Native Context (`AGENTS.md`)**: Generates a factual project guide out of the box so LLM assistants (Claude Code, Cursor, Copilot) immediately understand project layout, commands, and routes without wasting tokens.
+- **AI-Native Context (`AGENTS.md`)**: Generates a factual project guide out of the box so LLM assistants (Claude Code, Codex, Antigravity, Cursor, Copilot) understand project layout, commands, and routes immediately without wasting tokens.
+- **Opt-In Admin Module (`--admin`)**: Scaffolds role-protected admin endpoints, user provisioning scripts (`admin:provision`), and management UIs across supported stacks instead of rewriting RBAC boilerplate per project.
 - **Inspectable Output**: Plans files in an isolated temporary workspace and publishes the completed directory atomically. Built-in npm stacks use exact direct dependency versions bundled with each release. Use `--dry-run` to preview files and diffs, and `--strict` to audit dependency justifications. See [reproducibility boundaries](docs/dependency-resolution.md).
 - **Universal API Alignment**: Frontends automatically configure `VITE_API_URL` to match backend ports (3000 for Go/Node, 8000 for Python/Laravel, 8080 for Rust) with matching API routes (`/api/auth/*`, `/api/health`).
 - **Database & Cache Orchestration**: Automated configuration for Local PostgreSQL, Docker Compose (with health checks and resource limits), Supabase Cloud, Neon Postgres, and Redis caching.

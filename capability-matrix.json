@@ -1,6 +1,6 @@
 {
   "version": "1.0.0",
-  "generatorVersion": "1.4.8",
+  "generatorVersion": "1.4.9",
   "matrix": {
     "express": {
       "dbTargets": {
