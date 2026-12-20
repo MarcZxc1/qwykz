@@ -6,7 +6,7 @@ import {
   generateDbPassword,
   generateJwtSecret,
 } from "../shared/files";
-import { resolveDockerCompose, resolveEnvFile } from "../shared/runtime";
+import { resolveBackendPort, resolveDockerCompose, resolveEnvFile } from "../shared/runtime";
 
 export async function generatePythonProject(options: ProjectOptions, rootDir = process.cwd()) {
   const targetDir = join(rootDir, options.projectName);
@@ -83,7 +83,10 @@ export async function generateRustProject(options: ProjectOptions, rootDir = pro
 
   const jwtSecret = generateJwtSecret();
   const dbPassword = generateDbPassword();
-  let envContent = await resolveEnvFile(options.dbTarget, options.projectName, jwtSecret, dbPassword, options.authTarget, options.cachingTarget, options.dbPort, options.redisPort);
+  const envContent = await resolveEnvFile(
+    options.dbTarget, options.projectName, jwtSecret, dbPassword, options.authTarget,
+    options.cachingTarget, options.dbPort, options.redisPort, resolveBackendPort("rust"),
+  );
 
   if (options.cachingTarget !== "none") {
     const redisStub = await readTemplate("rust/redis.rs.stub");

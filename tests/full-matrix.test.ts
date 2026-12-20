@@ -2,7 +2,7 @@ import { describe, test, expect, afterAll } from "bun:test";
 import { execSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { resolveFrontendApiUrl } from "../src/generator";
+import { buildScaffoldPlan, resolveFrontendApiUrl } from "../src/generator";
 
 const ROOT = import.meta.dir.replace("/tests", "");
 const CLI = `bun run ${join(ROOT, "src/index.ts")}`;
@@ -394,6 +394,23 @@ describe("Fullstack frontend API contract", () => {
     expect(resolveFrontendApiUrl("laravel")).toBe("http://localhost:8000/");
     expect(resolveFrontendApiUrl("python")).toBe("http://localhost:8000/");
     expect(resolveFrontendApiUrl("rust")).toBe("http://localhost:8080/");
+  });
+
+  test.each(["local", "docker", "neon", "supabase"] as const)("points React at the generated Rust port with %s Postgres", async (dbTarget) => {
+    const plan = await buildScaffoldPlan({
+      framework: "monorepo",
+      projectName: "react-rust-port",
+      frontendFramework: "react",
+      backendFramework: "rust",
+      dbTarget,
+      authTarget: "local",
+      cachingTarget: "none",
+      extraPackages: [],
+    });
+    const backendEnv = plan.files.find(({ path }) => path === "backend/.env")?.content;
+    const frontendEnv = plan.files.find(({ path }) => path === "frontend/.env")?.content;
+    expect(backendEnv?.match(/^PORT=(\d+)$/m)?.[1]).toBe("8080");
+    expect(frontendEnv).toContain('VITE_API_URL="http://localhost:8080/"');
   });
 });
 

@@ -2,6 +2,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { resolvePackageVersions } from "../../package-versions";
 import type { AuthTarget, PackageMap, ProjectPackageJson } from "../../types";
+import { resolveBackendPort } from "./runtime";
 
 async function writeViteIndexHtml(targetDir: string, framework: "react" | "vue") {
   const title = framework === "react" ? "React + Vite" : "Vue + Vite";
@@ -23,14 +24,7 @@ async function writeViteIndexHtml(targetDir: string, framework: "react" | "vue")
 
 /** The local URL exposed by each supported fullstack backend. */
 export function resolveFrontendApiUrl(backendFramework?: string): string {
-  if (backendFramework === "laravel" || backendFramework === "python") {
-    return "http://localhost:8000/";
-  }
-  if (backendFramework === "rust") {
-    return "http://localhost:8080/";
-  }
-  // Express, Hono, Elysia, and Fiber all listen on port 3000.
-  return "http://localhost:3000/";
+  return `http://localhost:${resolveBackendPort(backendFramework)}/`;
 }
 
 export async function writeReactScaffold(targetDir: string) {
