@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { buildScaffoldPlan, writePlan } from "./generator";
+import { supportsLocalAdminProvisioning } from "./generator/admin-module";
 import { renderDryRun, renderPackageAudit } from "./dry-run";
 import { getProjectCapability } from "./capability/matrix";
 import {
@@ -93,11 +94,16 @@ async function ensureLocalPostgresDatabase(projectName: string, cwd: string) {
   }
 }
 
-export async function runCommand(command: string[], cwd: string, ignoreFailure = false): Promise<string> {
+export async function runCommand(
+  command: string[],
+  cwd: string,
+  ignoreFailure = false,
+  extraEnv?: Record<string, string>,
+): Promise<string> {
   try {
     // Prevent ambient parent shell database URLs from overriding the newly
     // scaffolded project's own .env during setup commands (Prisma, SQLx, etc.).
-    const childEnv = { ...process.env };
+    const childEnv: Record<string, string | undefined> = { ...process.env, ...extraEnv };
     delete childEnv.DATABASE_URL;
     delete childEnv.DIRECT_URL;
 
@@ -149,6 +155,54 @@ async function startFreshDockerServices(
   );
 }
 
+async function provisionInitialAdmin(
+  backendFramework: string,
+  cwd: string,
+  options: Awaited<ReturnType<typeof promptForProjectOptions>>,
+  s: any,
+) {
+  if (
+    !options.adminModule ||
+    !options.adminEmail ||
+    !options.adminPassword ||
+    !supportsLocalAdminProvisioning(options)
+  ) {
+    return;
+  }
+
+  let command: string[];
+  switch (backendFramework) {
+    case "express":
+    case "hono":
+    case "elysia":
+    case "nextjs":
+      command = ["bun", "run", "admin:provision"];
+      break;
+    case "laravel":
+      command = ["php", "artisan", "qwykz:provision-admin"];
+      break;
+    case "python": {
+      const pyCmd = process.platform === "win32" ? "venv\\Scripts\\python" : "venv/bin/python";
+      command = [pyCmd, "-m", "scripts.provision_admin"];
+      break;
+    }
+    case "go":
+      command = ["go", "run", "./cmd/provision-admin"];
+      break;
+    case "rust":
+      command = ["cargo", "run", "--bin", "provision_admin"];
+      break;
+    default:
+      return;
+  }
+
+  s.message(`🔐 Provisioning initial admin account (${options.adminEmail})...`);
+  await runCommand(command, cwd, false, {
+    QWYKZ_ADMIN_EMAIL: options.adminEmail,
+    QWYKZ_ADMIN_PASSWORD: options.adminPassword,
+  });
+}
+
 async function runSetupCommands(
   options: Awaited<ReturnType<typeof promptForProjectOptions>>,
   s: any
@@ -172,6 +226,7 @@ async function runSetupCommands(
     await runCommand(["bun", "run", "db:generate"], targetDir);
     s.message("🚀 Pushing database schema...");
     await runCommand(["bun", "run", "db:push"], targetDir);
+    await provisionInitialAdmin(options.framework, targetDir, options, s);
     
     s.message("🧪 Running automated test suite...");
     await runCommand(["bun", "test"], targetDir);
@@ -193,6 +248,7 @@ async function runSetupCommands(
       await runCommand(["bun", "run", "db:generate"], backendDir);
       s.message("🚀 Pushing database schema...");
       await runCommand(["bun", "run", "db:push"], backendDir);
+      await provisionInitialAdmin(options.backendFramework as string, backendDir, options, s);
     } else if (options.backendFramework === "laravel") {
       s.message("📦 Installing Laravel Composer dependencies...");
       await runCommand(["composer", "install", "--no-interaction"], backendDir);
@@ -203,6 +259,7 @@ async function runSetupCommands(
       await runCommand(["php", "artisan", "key:generate", "--force", "-n"], backendDir, true);
       s.message("🚀 Running database migrations...");
       await runCommand(["php", "artisan", "migrate", "--force", "-n"], backendDir, true);
+      await provisionInitialAdmin("laravel", backendDir, options, s);
     } else if (options.backendFramework === "python") {
       if (options.dbTarget === "docker" || options.cachingTarget === "docker") {
         await startFreshDockerServices(backendDir, s, "Backend Docker containers");
@@ -212,18 +269,21 @@ async function runSetupCommands(
       s.message("📦 Installing Python dependencies...");
       const pipCmd = process.platform === "win32" ? "venv\\\\Scripts\\\\pip" : "venv/bin/pip";
       await runCommand([pipCmd, "install", "-r", "requirements.txt"], backendDir);
+      await provisionInitialAdmin("python", backendDir, options, s);
     } else if (options.backendFramework === "go") {
       if (options.dbTarget === "docker" || options.cachingTarget === "docker") {
         await startFreshDockerServices(backendDir, s, "Backend Docker containers");
       }
       s.message("📦 Installing Go modules...");
       await runCommand(["go", "mod", "tidy"], backendDir);
+      await provisionInitialAdmin("go", backendDir, options, s);
     } else if (options.backendFramework === "rust") {
       if (options.dbTarget === "docker" || options.cachingTarget === "docker") {
         await startFreshDockerServices(backendDir, s, "Backend Docker containers");
       }
       s.message("🚀 Running database migrations (sqlx)...");
       await runCommand(["cargo", "sqlx", "migrate", "run"], backendDir);
+      await provisionInitialAdmin("rust", backendDir, options, s);
     }
   } else if (options.framework === "laravel") {
     s.message("📦 Installing Laravel Composer dependencies...");
@@ -257,6 +317,7 @@ async function runSetupCommands(
     await runCommand(["php", "artisan", "key:generate", "--force", "-n"], targetDir, true);
     s.message("🚀 Running database migrations...");
     await runCommand(["php", "artisan", "migrate", "--force", "-n"], targetDir, true);
+    await provisionInitialAdmin("laravel", targetDir, options, s);
   } else if (options.framework === "react" || options.framework === "vue") {
     s.message("📦 Installing NPM dependencies...");
     await runCommand(["bun", "install"], targetDir);
@@ -273,6 +334,7 @@ async function runSetupCommands(
     s.message("📦 Installing Python dependencies...");
     const pipCmd = process.platform === "win32" ? "venv\\\\Scripts\\\\pip" : "venv/bin/pip";
     await runCommand([pipCmd, "install", "-r", "requirements.txt"], targetDir, true);
+    await provisionInitialAdmin("python", targetDir, options, s);
   } else if (options.framework === "go") {
     if (options.dbTarget === "docker" || options.cachingTarget === "docker") {
       await startFreshDockerServices(targetDir, s);
@@ -283,6 +345,7 @@ async function runSetupCommands(
     }
     s.message("📦 Installing Go modules...");
     await runCommand(["go", "mod", "tidy"], targetDir);
+    await provisionInitialAdmin("go", targetDir, options, s);
   } else if (options.framework === "rust") {
     if (options.dbTarget === "docker" || options.cachingTarget === "docker") {
       await startFreshDockerServices(targetDir, s);
@@ -291,6 +354,7 @@ async function runSetupCommands(
     await runCommand(["cargo", "install", "sqlx-cli"], targetDir, true);
     await runCommand(["sqlx", "database", "create"], targetDir, true);
     await runCommand(["sqlx", "migrate", "run"], targetDir);
+    await provisionInitialAdmin("rust", targetDir, options, s);
   }
 }
 

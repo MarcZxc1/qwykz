@@ -18,15 +18,19 @@ The backend exposes these endpoints:
 
 Every endpoint requires authentication and the persisted `ADMIN` role. The API re-checks the database role for each request, rejects self-deletion, and checks for a remaining administrator within the same transaction as the role change or deletion. Registration creates a regular user.
 
-Create a regular account first, then grant administrator access from a trusted terminal. This uses the configured database and does not expose a public bootstrap endpoint:
+### Initial Administrator Provisioning
 
-| Backend | Command |
-| --- | --- |
-| Express, Hono, Elysia, Next.js | `bun run admin:promote <email>` |
-| FastAPI | `python -m scripts.promote_admin <email>` |
-| Go Fiber | `go run ./cmd/promote-admin <email>` |
-| Rust Axum | `cargo run --bin promote_admin -- <email>` |
-| Laravel | `php artisan qwykz:promote-admin <email>` |
+In interactive mode, enabling the Admin module on a local-auth backend or fullstack stack prompts for the initial administrator **email** and masked **password** (min 8 characters) before scaffolding. When you choose **Run the setup commands now? Yes**, `qwykz` runs the stack's provisioning script automatically after database migrations, passing credentials only via child-process environment variables (never written to `.qwykz-manifest.json`, `AGENTS.md`, or scaffolded files).
+
+You can also pass credentials non-interactively via `--admin-email` and `--admin-password` (or `QWYKZ_ADMIN_EMAIL` / `QWYKZ_ADMIN_PASSWORD`), or provision/update an administrator later from a trusted terminal:
+
+| Backend | Provision Command (`QWYKZ_ADMIN_EMAIL` & `QWYKZ_ADMIN_PASSWORD`) | Promote Existing User |
+| --- | --- | --- |
+| Express, Hono, Elysia, Next.js | `bun run admin:provision` | `bun run admin:promote <email>` |
+| FastAPI | `python -m scripts.provision_admin` | `python -m scripts.promote_admin <email>` |
+| Go Fiber | `go run ./cmd/provision-admin` | `go run ./cmd/promote-admin <email>` |
+| Rust Axum | `cargo run --bin provision_admin` | `cargo run --bin promote_admin -- <email>` |
+| Laravel | `php artisan qwykz:provision-admin` | `php artisan qwykz:promote-admin <email>` |
 
 For Express, Hono, or Elysia with Clerk or Supabase, enroll each existing provider account you want to manage. Get the user ID and email from the configured provider's dashboard and run these commands from a trusted terminal in the backend directory:
 

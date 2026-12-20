@@ -631,5 +631,54 @@ describe("qwykz CLI integration", () => {
       expect(existsSync(join(testDir, projectName))).toBe(false);
     },
   );
+
+  test("accepts --admin-email and --admin-password without leaking password to disk", async () => {
+    const projectName = "cli-admin-creds";
+    const secret = "TopSecretAdminPass42!";
+    const proc = Bun.spawn({
+      cmd: [
+        "bun", "run", CLI_PATH,
+        "--yes",
+        "--name", projectName,
+        "--framework", "express",
+        "--admin",
+        "--admin-email", "Admin@Example.com",
+        "--admin-password", secret,
+        "--record-prompts",
+      ],
+      cwd: testDir,
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...process.env, NO_COLOR: "1" },
+    });
+
+    expect(await proc.exited).toBe(0);
+    const projectDir = join(testDir, projectName);
+    expect(existsSync(join(projectDir, "scripts/provision-admin.ts"))).toBe(true);
+    const manifestText = await Bun.file(join(projectDir, ".qwykz-manifest.json")).text();
+    const agentsText = await Bun.file(join(projectDir, "AGENTS.md")).text();
+    const stdout = await new Response(proc.stdout).text();
+    expect(manifestText).not.toContain(secret);
+    expect(agentsText).not.toContain(secret);
+    expect(stdout).not.toContain(secret);
+  });
+
+  test.each([
+    [["--admin", "--admin-email", "not-an-email", "--admin-password", "ValidPass123!"], "Invalid --admin-email"],
+    [["--admin", "--admin-email", "admin@example.com", "--admin-password", "short"], "at least 8 characters"],
+    [["--admin", "--admin-email", "admin@example.com"], "Both --admin-email and --admin-password"],
+  ])("rejects invalid admin provisioning flags (%p)", async (flags, expectedMessage) => {
+    const proc = Bun.spawn({
+      cmd: ["bun", "run", CLI_PATH, "--yes", "--name", "bad-admin-flags", ...flags],
+      cwd: testDir,
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...process.env, NO_COLOR: "1" },
+    });
+
+    expect(await proc.exited).toBe(1);
+    const stderr = await new Response(proc.stderr).text();
+    expect(stderr).toContain(expectedMessage);
+  });
 });
 

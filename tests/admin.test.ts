@@ -121,9 +121,12 @@ describe("opt-in Admin module", () => {
       if (flag) process.argv.push(flag);
       process.argv.push("--ci", "none");
       const selections = ["preset", "api-express", "standard"];
+      const texts = ["interactive-admin", "Admin@Example.com"];
       const confirm = mock(async () => true);
+      const password = mock(async () => "AdminPass123!");
       mock.module("@clack/prompts", () => ({
-        text: async () => "interactive-admin", select: async () => selections.shift(),
+        text: async () => texts.shift(), select: async () => selections.shift(),
+        password,
         intro() {}, outro() {}, cancel() {}, isCancel: () => false, confirm,
       }));
       const { promptForProjectOptions } = await import("./src/prompts");
@@ -131,9 +134,45 @@ describe("opt-in Admin module", () => {
       expect(result.framework).toBe("express");
       expect(Boolean(result.adminModule)).toBe(flag !== "--learn");
       expect(confirm).toHaveBeenCalledTimes(flag ? 0 : 1);
+      if (flag === "--learn") {
+        expect(password).toHaveBeenCalledTimes(0);
+        expect(result.adminEmail).toBeUndefined();
+      } else {
+        expect(password).toHaveBeenCalledTimes(1);
+        expect(result.adminEmail).toBe("admin@example.com");
+        expect(result.adminPassword).toBe("AdminPass123!");
+      }
     `], { stderr: "pipe", stdout: "ignore" });
     const [code, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
     if (code !== 0) throw new Error(stderr);
+  });
+
+  it("generates stack-native admin provisioning scripts and never leaks adminPassword into scaffold files", async () => {
+    const secret = "SuperSecretAdminPass!99";
+    const checks: Array<[ProjectOptions["framework"], string, string]> = [
+      ["express", "scripts/provision-admin.ts", "argon2"],
+      ["hono", "scripts/provision-admin.ts", "prisma.user.upsert"],
+      ["elysia", "scripts/provision-admin.ts", "prisma.user.upsert"],
+      ["nextjs", "scripts/provision-admin.ts", "bcryptjs"],
+      ["python", "scripts/provision_admin.py", "get_password_hash"],
+      ["go", "cmd/provision-admin/main.go", "bcrypt.GenerateFromPassword"],
+      ["rust", "src/bin/provision_admin.rs", "ON CONFLICT (email) DO UPDATE"],
+    ];
+
+    for (const [framework, expectedPath, expectedSnippet] of checks) {
+      const plan = await build(framework, {
+        adminModule: true,
+        adminEmail: "owner@example.com",
+        adminPassword: secret,
+        recordPrompts: true,
+      });
+      const files = new Map(plan.files.map(({ path, content }) => [path, content]));
+      expect(files.get(expectedPath)).toContain(expectedSnippet);
+      expect(plan.options.adminPassword).toBeUndefined();
+      for (const file of plan.files) {
+        expect(file.content).not.toContain(secret);
+      }
+    }
   });
 
   it("checks the current actor and applies user changes within the same locked transaction", async () => {
@@ -212,6 +251,7 @@ describe("opt-in Admin module", () => {
       expect(await Bun.file(join(project, "database/migrations/2026_12_20_000000_add_role_to_users_table.php")).exists()).toBe(true);
       expect((await Bun.file(join(project, "routes/api.php")).text())).toContain("auth:sanctum");
       expect((await Bun.file(join(project, "routes/console.php")).text())).toContain("qwykz:promote-admin");
+      expect((await Bun.file(join(project, "routes/console.php")).text())).toContain("qwykz:provision-admin");
     } finally {
       await rm(root, { recursive: true, force: true });
     }

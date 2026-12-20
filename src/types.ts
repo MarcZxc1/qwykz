@@ -44,6 +44,9 @@ export interface ProjectOptions {
   ciTarget?: CiTarget;
   // Opt-in functional Admin module with role-protected endpoints and UI
   adminModule?: boolean;
+  // Runtime-only initial administrator credentials (never written to manifest/files)
+  adminEmail?: string;
+  adminPassword?: string;
 }
 
 /** A record of a single file that will be generated. */

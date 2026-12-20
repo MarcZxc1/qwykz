@@ -90,9 +90,11 @@ export async function buildScaffoldPlan(options: ProjectOptions): Promise<Scaffo
       );
     }
     const files = await collectScaffoldFiles(projectRoot);
+    // Strip runtime-only adminPassword so it is never persisted in plans or metadata.
+    const { adminPassword: _redactedAdminPassword, ...sanitizedOptions } = options;
     const plan: ScaffoldPlan = {
       projectName: options.projectName,
-      options: { ...options, extraPackages: [...options.extraPackages] },
+      options: { ...sanitizedOptions, extraPackages: [...options.extraPackages] },
       files,
       packageAudit: buildPackageAudit(files, options),
       generatedAt: new Date().toISOString(),

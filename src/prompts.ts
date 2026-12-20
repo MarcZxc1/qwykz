@@ -4,13 +4,14 @@ import {
   intro,
   isCancel,
   outro,
+  password,
   select,
   text,
 } from "@clack/prompts";
 import pc from "picocolors";
 import { resolve } from "node:path";
 import { readFileSync } from "node:fs";
-import { getAdminOptionError } from "./generator/admin-module";
+import { getAdminOptionError, supportsLocalAdminProvisioning } from "./generator/admin-module";
 import { registry } from "./plugins/registry";
 import type {
   AuthTarget,
@@ -88,16 +89,91 @@ export const isLearnMode = hasFlag("--learn");
 /** Opt-in admin module with role-protected endpoints: --admin */
 export const isAdminModule = hasFlag("--admin");
 
-async function promptForAdmin(options: ProjectOptions): Promise<ProjectOptions> {
-  if (isAdminModule) return { ...options, adminModule: true };
-  if (getAdminOptionError(options)) return options;
+const ADMIN_EMAIL_PATTERN = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
-  const includeAdmin = await confirm({
-    message: "Include the Admin module (role-protected user management)?",
-    initialValue: false,
-  });
-  stopOnCancel(includeAdmin);
-  return includeAdmin ? { ...options, adminModule: true } : options;
+function isValidAdminEmail(value: string): boolean {
+  return ADMIN_EMAIL_PATTERN.test(value.trim());
+}
+
+function parseAdminCredentialFlags(adminEnabled: boolean): { adminEmail?: string; adminPassword?: string } {
+  const emailFlag = getFlagValue("--admin-email");
+  const passwordFlag = getFlagValue("--admin-password");
+  const hasExplicitFlag = emailFlag !== undefined || passwordFlag !== undefined;
+
+  if (!adminEnabled && !hasExplicitFlag) {
+    return {};
+  }
+
+  const emailRaw = emailFlag ?? process.env.QWYKZ_ADMIN_EMAIL;
+  const passwordRaw = passwordFlag ?? process.env.QWYKZ_ADMIN_PASSWORD;
+  const adminEmail = emailRaw?.trim() ? emailRaw.trim().toLowerCase() : undefined;
+  const adminPassword = passwordRaw && passwordRaw.length > 0 ? passwordRaw : undefined;
+
+  if (adminEmail && !isValidAdminEmail(adminEmail)) {
+    console.error(pc.red(`Error: Invalid --admin-email "${adminEmail}". Enter a valid email address.`));
+    process.exit(1);
+  }
+  if (adminPassword && adminPassword.length < 8) {
+    console.error(pc.red("Error: --admin-password must be at least 8 characters."));
+    process.exit(1);
+  }
+  return { adminEmail, adminPassword };
+}
+
+async function promptForAdmin(options: ProjectOptions): Promise<ProjectOptions> {
+  if (!isAdminModule && getAdminOptionError(options)) return options;
+
+  let includeAdmin = isAdminModule;
+  if (!includeAdmin) {
+    const answer = await confirm({
+      message: "Include the Admin module (role-protected user management)?",
+      initialValue: false,
+    });
+    stopOnCancel(answer);
+    includeAdmin = Boolean(answer);
+  }
+  if (!includeAdmin) return options;
+
+  const enabledOptions: ProjectOptions = { ...options, adminModule: true };
+  if (getAdminOptionError(enabledOptions) || !supportsLocalAdminProvisioning(enabledOptions)) {
+    return enabledOptions;
+  }
+
+  const presetCreds = parseAdminCredentialFlags(true);
+  let adminEmail = presetCreds.adminEmail;
+  if (!adminEmail) {
+    const emailAnswer = await text({
+      message: "Admin account email (for initial provisioning):",
+      placeholder: "admin@example.com",
+      validate(value) {
+        if (!value || !isValidAdminEmail(value)) {
+          return "Enter a valid email address (e.g., admin@example.com).";
+        }
+      },
+    });
+    stopOnCancel(emailAnswer);
+    adminEmail = String(emailAnswer).trim().toLowerCase();
+  }
+
+  let adminPassword = presetCreds.adminPassword;
+  if (!adminPassword) {
+    const passwordAnswer = await password({
+      message: "Admin account password (min 8 characters):",
+      validate(value) {
+        if (!value || value.length < 8) {
+          return "Password must be at least 8 characters.";
+        }
+      },
+    });
+    stopOnCancel(passwordAnswer);
+    adminPassword = String(passwordAnswer);
+  }
+
+  return {
+    ...enabledOptions,
+    adminEmail,
+    adminPassword,
+  };
 }
 
 function parseCiFlag(): CiTarget | undefined {
@@ -143,6 +219,8 @@ Options:
   --ci <target>              Generate CI workflow (github, none)
   --learn                    Generate hands-on learning workspace with GUIDE.md
   --admin                    Add admin module with role-protected management endpoints
+  --admin-email <email>      Initial admin email for provisioning (with --admin)
+  --admin-password <pass>    Initial admin password, min 8 chars (or QWYKZ_ADMIN_PASSWORD)
   --dry-run                  Preview generated files without touching disk
   --show-diff                Show full file diffs in dry-run mode
   --strict                   Print package policy rationale for all added packages
@@ -166,6 +244,12 @@ Options:
   const presetArg = getFlagValue("--preset");
   if (presetArg) {
     const { resolvePresetOptions } = await import("./presets");
+    const adminCreds = parseAdminCredentialFlags(isAdminModule);
+    const hasAdminCreds = Boolean(adminCreds.adminEmail || adminCreds.adminPassword);
+    if (Boolean(adminCreds.adminEmail) !== Boolean(adminCreds.adminPassword)) {
+      console.error(pc.red("Error: Both --admin-email and --admin-password (or QWYKZ_ADMIN_EMAIL and QWYKZ_ADMIN_PASSWORD) are required together."));
+      process.exit(1);
+    }
     const name = getFlagValue("--name") ?? `qwykz-${presetArg.replace(/^(api-|web-|fullstack-)/, "")}`;
     const overrides: Partial<ProjectOptions> = {
       projectName: normalizePackageName(name),
@@ -176,7 +260,9 @@ Options:
       ...(isExperimental ? { experimental: true } : {}),
       deploymentTarget: getFlagValue("--deploy"),
       learn: isLearnMode,
-      adminModule: isAdminModule,
+      adminModule: isAdminModule || hasAdminCreds,
+      ...(adminCreds.adminEmail ? { adminEmail: adminCreds.adminEmail } : {}),
+      ...(adminCreds.adminPassword ? { adminPassword: adminCreds.adminPassword } : {}),
       ...(ciFlag ? { ciTarget: ciFlag } : {}),
     };
     if (getFlagValue("--db")) overrides.dbTarget = getFlagValue("--db") as DbTarget;
@@ -224,6 +310,12 @@ Options:
     const frontendFramework = getFlagValue("--frontend") as Framework;
     const backendFramework = getFlagValue("--backend") as Framework;
     const deploymentTarget = getFlagValue("--deploy");
+    const adminCreds = parseAdminCredentialFlags(isAdminModule);
+    const hasAdminCreds = Boolean(adminCreds.adminEmail || adminCreds.adminPassword);
+    if (Boolean(adminCreds.adminEmail) !== Boolean(adminCreds.adminPassword)) {
+      console.error(pc.red("Error: Both --admin-email and --admin-password (or QWYKZ_ADMIN_EMAIL and QWYKZ_ADMIN_PASSWORD) are required together."));
+      process.exit(1);
+    }
 
     return {
       framework: (["express", "laravel", "nextjs", "react", "vue", "hono", "elysia", "python", "go", "rust", "monorepo"].includes(frameworkRaw) || registry.getPluginForFramework(frameworkRaw)
@@ -245,7 +337,9 @@ Options:
       experimental: isExperimental,
       deploymentTarget,
       learn: isLearnMode,
-      adminModule: isAdminModule,
+      adminModule: isAdminModule || hasAdminCreds,
+      ...(adminCreds.adminEmail ? { adminEmail: adminCreds.adminEmail } : {}),
+      ...(adminCreds.adminPassword ? { adminPassword: adminCreds.adminPassword } : {}),
       ...(ciFlag ? { ciTarget: ciFlag } : {}),
     };
   }
@@ -629,6 +723,39 @@ export async function promptForAutomaticSetup(options: ProjectOptions) {
   return shouldRunSetup;
 }
 
+function getProvisionCommand(options: ProjectOptions): string | undefined {
+  const target = options.framework === "monorepo" ? options.backendFramework : options.framework;
+  switch (target) {
+    case "express":
+    case "hono":
+    case "elysia":
+    case "nextjs":
+      return "bun run admin:provision";
+    case "laravel":
+      return "php artisan qwykz:provision-admin";
+    case "python":
+      return "python -m scripts.provision_admin";
+    case "go":
+      return "go run ./cmd/provision-admin";
+    case "rust":
+      return "cargo run --bin provision_admin";
+    default:
+      return undefined;
+  }
+}
+
+function formatAdminNote(options: ProjectOptions, setupRan: boolean): string {
+  if (!options.adminModule || !supportsLocalAdminProvisioning(options)) return "";
+  if (setupRan && options.adminEmail) {
+    return `\n\n🔐 Initial admin account provisioned for ${options.adminEmail}.`;
+  }
+  const cmd = getProvisionCommand(options);
+  if (!cmd) return "";
+  const dirHint = options.framework === "monorepo" ? " (inside backend/)" : "";
+  const emailHint = options.adminEmail ?? "admin@example.com";
+  return `\n\n🔐 Admin provisioning${dirHint}:\n  QWYKZ_ADMIN_EMAIL="${emailHint}" QWYKZ_ADMIN_PASSWORD="<your-password>" ${cmd}`;
+}
+
 export function showSuccess(options: ProjectOptions, setupRan = false) {
   if (options.learn) {
     outro(`🎓 Your hands-on learning workspace "${options.projectName}" is ready!
@@ -687,6 +814,7 @@ Remember: You learn by building with your own hands. Work milestone by milestone
       backendSetupOneLiner = `cd backend && ${dockerOneLiner}cargo install sqlx-cli && sqlx database create && sqlx migrate run && cd ..`;
     }
     
+    const adminNote = formatAdminNote(options, setupRan);
     outro(`Your boilerplate "${options.projectName}" is ready.
 
 ${envInstructions}
@@ -695,7 +823,7 @@ Manual Execution:
 ${installCmd}${backendSetup}  bun run dev
 
 Automated One-liner:
-  cd ${options.projectName} && ${installCmd.trim()} && ${backendSetupOneLiner} && bun run dev`);
+  cd ${options.projectName} && ${installCmd.trim()} && ${backendSetupOneLiner} && bun run dev${adminNote}`);
     return;
   }
 
@@ -725,6 +853,7 @@ Automated One-liner:
       envInstructions = `⚠️  ACTION REQUIRED:\n1. Open "${options.projectName}/.env"\n2. Replace the placeholders with your ${providerString} credentials\n3. Run the following commands to finish setup:`;
     }
 
+    const adminNote = formatAdminNote(options, setupRan);
     outro(`Your boilerplate "${options.projectName}" is ready.
 
 ${envInstructions}
@@ -733,7 +862,7 @@ Manual Execution:
 ${langCmds}
 
 Automated One-liner:
-  cd ${options.projectName} && ${langOneLiner}`);
+  cd ${options.projectName} && ${langOneLiner}${adminNote}`);
     return;
   }
 
@@ -771,9 +900,11 @@ Automated One-liner:
   const pushCmd =
     options.framework === "laravel" ? "php artisan migrate" : "bun run db:push";
 
+  const adminNote = formatAdminNote(options, setupRan);
+
   if (setupRan) {
     outro(
-      `Your boilerplate "${options.projectName}" is ready.\n\nSetup commands completed automatically.`,
+      `Your boilerplate "${options.projectName}" is ready.\n\nSetup commands completed automatically.${adminNote}`,
     );
     return;
   }
@@ -803,7 +934,7 @@ ${dockerCmd}${installCmd}  ${generateCmd}
   ${devCommand}
   
 Automated One-liner:
-  cd ${options.projectName} && ${dockerOneLiner}${installCmd ? installCmd.trim() + " && " : ""}${generateCmd} && ${pushCmd} && ${devCommand}`);
+  cd ${options.projectName} && ${dockerOneLiner}${installCmd ? installCmd.trim() + " && " : ""}${generateCmd} && ${pushCmd} && ${devCommand}${adminNote}`);
     return;
   }
 
@@ -817,5 +948,5 @@ ${dockerCmd}${installCmd}  ${generateCmd}
   ${devCommand}
   
 Automated One-liner:
-  cd ${options.projectName} && ${dockerOneLiner}${installCmd ? installCmd.trim() + " && " : ""}${generateCmd} && ${pushCmd} && ${devCommand}`);
+  cd ${options.projectName} && ${dockerOneLiner}${installCmd ? installCmd.trim() + " && " : ""}${generateCmd} && ${pushCmd} && ${devCommand}${adminNote}`);
 }

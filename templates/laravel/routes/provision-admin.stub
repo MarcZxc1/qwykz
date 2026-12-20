@@ -1,0 +1,23 @@
+
+\Illuminate\Support\Facades\Artisan::command('qwykz:provision-admin', function () {
+    $email = strtolower(trim((string) (getenv('QWYKZ_ADMIN_EMAIL') ?: getenv('ADMIN_EMAIL') ?: '')));
+    $password = (string) (getenv('QWYKZ_ADMIN_PASSWORD') ?: getenv('ADMIN_PASSWORD') ?: '');
+
+    if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        $this->error('Set QWYKZ_ADMIN_EMAIL (or ADMIN_EMAIL) to a valid email address.');
+        return 2;
+    }
+    if (strlen($password) < 8) {
+        $this->error('Set QWYKZ_ADMIN_PASSWORD (or ADMIN_PASSWORD) to at least 8 characters.');
+        return 2;
+    }
+
+    $user = \App\Models\User::updateOrCreate(
+        ['email' => $email],
+        ['name' => 'Admin', 'password' => \Illuminate\Support\Facades\Hash::make($password)],
+    );
+    $user->role = 'ADMIN';
+    $user->save();
+    $this->info("Administrator account provisioned for {$email}");
+    return 0;
+})->purpose('Create or update an administrator account using QWYKZ_ADMIN_EMAIL and QWYKZ_ADMIN_PASSWORD');

@@ -92,7 +92,10 @@ async function addNodeAdmin(
     scripts: Record<string, string>;
   };
   packageJson.scripts["admin:promote"] = "bun run scripts/promote-admin.ts";
-  if (authTarget !== "local") {
+  if (authTarget === "local") {
+    await writeTemplate(targetDir, "scripts/provision-admin.ts", "express/provision-admin.ts");
+    packageJson.scripts["admin:provision"] = "bun run scripts/provision-admin.ts";
+  } else {
     await writeTemplate(targetDir, "scripts/enroll-admin-user.ts", "admin/prisma/enroll-admin-user.ts");
     packageJson.scripts["admin:enroll"] = "bun run scripts/enroll-admin-user.ts";
   }
@@ -102,6 +105,7 @@ async function addNodeAdmin(
 async function addPythonAdmin(targetDir: string): Promise<void> {
   await writeTemplate(targetDir, "app/api/routes/admin.py", "admin/python/admin.py");
   await writeTemplate(targetDir, "scripts/promote_admin.py", "admin/python/promote_admin.py");
+  await writeTemplate(targetDir, "scripts/provision_admin.py", "admin/python/provision_admin.py");
   const path = "app/main.py";
   let source = await readText(targetDir, path);
   source = replaceOnce(
@@ -126,6 +130,7 @@ async function addGoAdmin(targetDir: string): Promise<void> {
   for (const [path, template] of [
     ["internal/handlers/admin.go", "admin/go/admin.go"],
     ["cmd/promote-admin/main.go", "admin/go/promote-admin-main.go"],
+    ["cmd/provision-admin/main.go", "admin/go/provision-admin-main.go"],
   ] as const) {
     const destination = join(targetDir, path);
     await mkdir(dirname(destination), { recursive: true });
@@ -150,6 +155,7 @@ async function addGoAdmin(targetDir: string): Promise<void> {
 async function addRustAdmin(targetDir: string): Promise<void> {
   await writeTemplate(targetDir, "src/api/handlers/admin.rs", "admin/rust/admin.rs");
   await writeTemplate(targetDir, "src/bin/promote_admin.rs", "admin/rust/promote_admin.rs");
+  await writeTemplate(targetDir, "src/bin/provision_admin.rs", "admin/rust/provision_admin.rs");
   const handlerModule = "src/api/handlers/mod.rs";
   await updateText(targetDir, handlerModule, `pub mod admin;\n${await readText(targetDir, handlerModule)}`);
   const cargo = await readText(targetDir, "Cargo.toml");
@@ -208,7 +214,7 @@ async function addLaravelAdmin(targetDir: string): Promise<void> {
   await updateText(
     targetDir,
     consolePath,
-    `${await readText(targetDir, consolePath)}\n${await readTemplate("laravel/routes/promote-admin.stub")}`,
+    `${await readText(targetDir, consolePath)}\n${await readTemplate("laravel/routes/promote-admin.stub")}\n${await readTemplate("laravel/routes/provision-admin.stub")}`,
   );
 }
 
@@ -242,6 +248,16 @@ async function addBackendAdmin(
     default:
       throw new Error(`The Admin module is not supported for backend framework ${framework}`);
   }
+}
+
+export function supportsLocalAdminProvisioning(options: ProjectOptions): boolean {
+  if (options.authTarget !== "local") return false;
+  if (options.framework === "nextjs") return true;
+  if (BACKENDS.has(options.framework)) return true;
+  if (options.framework === "monorepo" && options.backendFramework && BACKENDS.has(options.backendFramework)) {
+    return true;
+  }
+  return false;
 }
 
 export function getAdminOptionError(options: ProjectOptions): string | undefined {
@@ -350,6 +366,7 @@ async function addNextAdmin(targetDir: string): Promise<void> {
   await writeTemplate(targetDir, "lib/admin.ts", "nextjs/admin.lib.ts");
   await writeTemplate(targetDir, "lib/admin-users.ts", "admin/prisma/admin-users.ts");
   await writeTemplate(targetDir, "scripts/promote-admin.ts", "nextjs/promote-admin.ts");
+  await writeTemplate(targetDir, "scripts/provision-admin.ts", "nextjs/provision-admin.ts");
   await writeTemplate(targetDir, "app/api/admin/stats/route.ts", "nextjs/admin.stats.route.ts");
   await writeTemplate(targetDir, "app/api/admin/users/route.ts", "nextjs/admin.users.route.ts");
   await writeTemplate(targetDir, "app/api/admin/users/[id]/role/route.ts", "nextjs/admin.role.route.ts");
@@ -360,6 +377,7 @@ async function addNextAdmin(targetDir: string): Promise<void> {
     scripts: Record<string, string>;
   };
   packageJson.scripts["admin:promote"] = "bun run scripts/promote-admin.ts";
+  packageJson.scripts["admin:provision"] = "bun run scripts/provision-admin.ts";
   await writeFile(packagePath, `${JSON.stringify(packageJson, null, 2)}\n`);
 
   const pagePath = "app/page.tsx";
