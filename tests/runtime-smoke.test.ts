@@ -435,8 +435,13 @@ async function assertAuthFlow(spec: SmokeSpec) {
   expect(login.status).toBe(200);
 
   if (SMOKE_ADMIN) {
-    const userBody = JSON.parse(login.body) as { token?: string; access_token?: string };
-    const userToken = userBody.token ?? userBody.access_token;
+    const extractToken = (body: { token?: string | { access_token?: string }; access_token?: string }) =>
+      typeof body.token === "string"
+        ? body.token
+        : body.token?.access_token ?? body.access_token;
+
+    const userBody = JSON.parse(login.body) as { token?: string | { access_token?: string }; access_token?: string };
+    const userToken = extractToken(userBody);
     expect(userToken).toBeTruthy();
 
     const forbidden = await curl([
@@ -451,8 +456,8 @@ async function assertAuthFlow(spec: SmokeSpec) {
       password: SMOKE_ADMIN_PASSWORD,
     });
     expect(adminLogin.status).toBe(200);
-    const adminBody = JSON.parse(adminLogin.body) as { token?: string; access_token?: string };
-    const adminToken = adminBody.token ?? adminBody.access_token;
+    const adminBody = JSON.parse(adminLogin.body) as { token?: string | { access_token?: string }; access_token?: string };
+    const adminToken = extractToken(adminBody);
     expect(adminToken).toBeTruthy();
 
     const stats = await curl([
