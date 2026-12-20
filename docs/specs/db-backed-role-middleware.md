@@ -11,6 +11,9 @@ Applies to all generated `src/middlewares/auth.middleware.ts` variants:
 - `templates/hono/auth.middleware{,.supabase,.clerk}.ts`
 - `templates/elysia/auth.middleware{,.supabase,.clerk}.ts`
 
+Behavior when `authMiddleware` runs:
+1. All Node API variants (**Express**, **Hono**, **Elysia**) must fail closed with `401` JSON on unauthenticated API requests rather than redirecting to a browser sign-in URL (for Express + Clerk, use `clerkMiddleware()` + `getAuth(req)`, not `requireAuth()`).
+
 Behavior when `requireRole(roles)` runs:
 1. If no authenticated `user` (`user.id`) is attached, fail closed with `401` (`HttpError(401, "Authentication required")`).
 2. Query `prisma.user.findUnique({ where: { id: user.id }, select: { role: true } })`.

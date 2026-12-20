@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, watch } from 'vue'
 import { z } from 'zod'
 import { supabase } from './lib/supabase'
 import { session, user, loading, initAuth, signOut } from './lib/auth'
@@ -21,6 +21,10 @@ const authSchema = z.object({
 onMounted(() => {
   initAuth()
   testBackend()
+})
+
+watch(session, () => {
+  void testBackend()
 })
 
 const testBackend = async () => {

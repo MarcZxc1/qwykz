@@ -6,6 +6,7 @@ import { resolveBackendPort } from "./runtime";
 
 async function writeViteIndexHtml(targetDir: string, framework: "react" | "vue") {
   const title = framework === "react" ? "React + Vite" : "Vue + Vite";
+  const mountId = framework === "react" ? "root" : "app";
   const html = `<!doctype html>
 <html lang="en">
   <head>
@@ -14,7 +15,7 @@ async function writeViteIndexHtml(targetDir: string, framework: "react" | "vue")
     <title>${title}</title>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="${mountId}"></div>
     <script type="module" src="/src/${framework === "react" ? "main.tsx" : "main.ts"}"></script>
   </body>
 </html>

@@ -1,5 +1,5 @@
 import type { Request, Response, NextFunction } from "express";
-import { requireAuth, getAuth } from "@clerk/express";
+import { clerkMiddleware, getAuth } from "@clerk/express";
 import { HttpError } from "./error.middleware";
 import { prisma } from "../lib/prisma";
 
@@ -8,11 +8,11 @@ export interface AuthRequest extends Request {
   user?: { id: string; role?: string };
 }
 
-const requireClerkAuth = requireAuth();
+const clerkAuth = clerkMiddleware();
 
 // Adapter to map Clerk's auth context to req.user for consistency across the boilerplate
 export function authMiddleware(req: AuthRequest, res: Response, next: NextFunction) {
-  requireClerkAuth(req, res, (err: any) => {
+  clerkAuth(req, res, (err: any) => {
     if (err) return next(err);
     const auth = getAuth(req);
     if (!auth || !auth.userId) {

@@ -849,7 +849,7 @@ describe("opt-in Admin module", () => {
               }),
             }));
             mock.module("@clerk/express", () => ({
-              requireAuth: () => (_req: any, _res: any, next: any) => next(),
+              clerkMiddleware: () => (_req: any, _res: any, next: any) => next(),
               getAuth: () => ({ userId: "u-1", sessionClaims: {} }),
             }));
             mock.module("@clerk/backend", () => ({
@@ -920,4 +920,69 @@ describe("opt-in Admin module", () => {
       }
     },
   );
+
+  it("wires managedAuth create-user fields, mount selector, and post-login backend checks in React and Vue templates", async () => {
+    for (const frontend of ["react", "vue"] as const) {
+      for (const authTarget of ["supabase", "clerk"] as const) {
+        const plan = await build(frontend, { authTarget, adminModule: true });
+        const files = new Map(plan.files.map(({ path, content }) => [path, content]));
+        const app = files.get(frontend === "react" ? "src/App.tsx" : "src/App.vue")!;
+        const panel = files.get(frontend === "react" ? "src/components/AdminPanel.tsx" : "src/components/AdminPanel.vue")!;
+        const html = files.get("index.html")!;
+        const entry = files.get(frontend === "react" ? "src/main.tsx" : "src/main.ts")!;
+        expect(app).toContain(frontend === "react" ? "managedAuth={true}" : ':managed-auth="true"');
+        expect(panel).toContain("Provider user ID");
+        if (frontend === "react") {
+          expect(html).toContain('<div id="root"></div>');
+          expect(entry).toContain('getElementById("root")');
+        } else {
+          expect(html).toContain('<div id="app"></div>');
+          expect(entry).toContain("mount('#app')");
+          expect(app).toContain("watch(");
+        }
+      }
+    }
+  });
+
+  it("uses non-redirecting clerkMiddleware in Express Clerk auth middleware so unauthenticated API calls return 401", async () => {
+    const plan = await build("express", { authTarget: "clerk", adminModule: true });
+    const mw = plan.files.find((f) => f.path === "src/middlewares/auth.middleware.ts")?.content ?? "";
+    expect(mw).toContain("clerkMiddleware");
+    expect(mw).not.toContain("requireAuth");
+
+    const tempRoot = await mkdtemp(join(tmpdir(), "qwykz-express-clerk-401-"));
+    try {
+      await mkdir(join(tempRoot, "src/lib"), { recursive: true });
+      await mkdir(join(tempRoot, "src/middlewares"), { recursive: true });
+      for (const file of plan.files) {
+        if (file.path === "src/middlewares/auth.middleware.ts" || file.path === "src/middlewares/error.middleware.ts") {
+          await writeFile(join(tempRoot, file.path), file.content, "utf8");
+        }
+      }
+      await writeFile(join(tempRoot, "src/lib/prisma.ts"), "export const prisma = { user: { findUnique: async () => null } };\n", "utf8");
+
+      const child = Bun.spawn(["bun", "-e", `
+        import { mock } from "bun:test";
+        mock.module("@clerk/express", () => ({
+          clerkMiddleware: () => (_req: any, _res: any, next: any) => next(),
+          getAuth: () => ({ userId: null, sessionClaims: {} }),
+        }));
+        const { authMiddleware } = await import(${JSON.stringify(join(tempRoot, "src/middlewares/auth.middleware.ts"))});
+        let passed: unknown = null;
+        await new Promise<void>((resolve) => {
+          authMiddleware({ headers: {} } as any, {} as any, (err?: unknown) => {
+            passed = err;
+            resolve();
+          });
+        });
+        if (!(passed instanceof Error) || (passed as any).statusCode !== 401) {
+          throw new Error("Expected 401 HttpError, got " + String(passed));
+        }
+      `], { stderr: "pipe", stdout: "pipe" });
+      const [code, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+      if (code !== 0) throw new Error(`Express Clerk 401 check failed:\n${stderr}`);
+    } finally {
+      await rm(tempRoot, { recursive: true, force: true });
+    }
+  });
 });

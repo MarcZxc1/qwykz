@@ -372,12 +372,12 @@ async function addFrontendAdmin(
     if (options.authTarget === "clerk") {
       app = replaceOnce(app, "import { useState, useEffect } from 'react'\n", "import { useState, useEffect } from 'react'\nimport AdminPanel from './components/AdminPanel'\n", appPath);
       app = replaceOnce(app, "  const [backendStatus, setBackendStatus] = useState<string>(\"Testing connection...\")\n", "  const [backendStatus, setBackendStatus] = useState<string>(\"Testing connection...\")\n  const [adminMode, setAdminMode] = useState(false)\n", appPath);
-      app = replaceOnce(app, "  return (\n    <div className=\"min-h-screen bg-gray-100\">", "  if (adminMode) return <AdminPanel getToken={getToken} onBack={() => setAdminMode(false)} />\n\n  return (\n    <div className=\"min-h-screen bg-gray-100\">", appPath);
+      app = replaceOnce(app, "  return (\n    <div className=\"min-h-screen bg-gray-100\">", "  if (adminMode) return <AdminPanel getToken={getToken} managedAuth={true} onBack={() => setAdminMode(false)} />\n\n  return (\n    <div className=\"min-h-screen bg-gray-100\">", appPath);
       app = replaceOnce(app, "              <UserButton />", "              <button onClick={() => setAdminMode(true)} className=\"mr-4 rounded-md bg-gray-100 px-4 py-2 text-sm\">Admin</button>\n              <UserButton />", appPath);
     } else if (options.authTarget === "supabase") {
       app = replaceOnce(app, "import { AuthProvider, useAuth } from './lib/AuthContext'\n", "import { AuthProvider, useAuth } from './lib/AuthContext'\nimport AdminPanel from './components/AdminPanel'\n", appPath);
       app = replaceOnce(app, "  const [backendStatus, setBackendStatus] = useState<string>(\"Testing connection...\")\n", "  const [backendStatus, setBackendStatus] = useState<string>(\"Testing connection...\")\n  const [adminMode, setAdminMode] = useState(false)\n", appPath);
-      app = replaceOnce(app, "  return (\n    <div className=\"min-h-screen bg-gray-100\">", "  if (adminMode && session) return <AdminPanel token={session.access_token} currentUserId={user?.id} onBack={() => setAdminMode(false)} />\n\n  return (\n    <div className=\"min-h-screen bg-gray-100\">", appPath);
+      app = replaceOnce(app, "  return (\n    <div className=\"min-h-screen bg-gray-100\">", "  if (adminMode && session) return <AdminPanel token={session.access_token} currentUserId={user?.id} managedAuth={true} onBack={() => setAdminMode(false)} />\n\n  return (\n    <div className=\"min-h-screen bg-gray-100\">", appPath);
       app = replaceOnce(app, "              <button \n                onClick={signOut}", "              <button onClick={() => setAdminMode(true)} className=\"mr-4 rounded-md bg-gray-100 px-4 py-2 text-sm\">Admin</button>\n              <button \n                onClick={signOut}", appPath);
     } else {
       app = replaceOnce(app, 'import { useState, useEffect } from "react";\n', 'import { useState, useEffect } from "react";\nimport AdminPanel from "./components/AdminPanel";\n', appPath);
@@ -396,11 +396,11 @@ async function addFrontendAdmin(
     app = replaceOnce(app, "<script setup lang=\"ts\">\n", "<script setup lang=\"ts\">\nimport AdminPanel from './components/AdminPanel.vue'\n", appPath);
     if (options.authTarget === "clerk") {
       app = replaceOnce(app, "const backendStatus = ref<string>('Testing connection...')\n", "const backendStatus = ref<string>('Testing connection...')\nconst adminMode = ref(false)\n", appPath);
-      app = replaceOnce(app, '  <div v-if="isSignedIn" class="min-h-screen bg-gray-100">', '  <AdminPanel v-if="isSignedIn && adminMode" :get-token="getToken" @back="adminMode = false" />\n  <div v-else-if="isSignedIn" class="min-h-screen bg-gray-100">', appPath);
+      app = replaceOnce(app, '  <div v-if="isSignedIn" class="min-h-screen bg-gray-100">', '  <AdminPanel v-if="isSignedIn && adminMode" :get-token="getToken" :managed-auth="true" @back="adminMode = false" />\n  <div v-else-if="isSignedIn" class="min-h-screen bg-gray-100">', appPath);
       app = replaceOnce(app, '            <UserButton />', '            <button class="mr-4 rounded-md bg-gray-100 px-4 py-2 text-sm" @click="adminMode = true">Admin</button>\n            <UserButton />', appPath);
     } else if (options.authTarget === "supabase") {
       app = replaceOnce(app, "const backendStatus = ref<string>('Testing connection...')\n", "const backendStatus = ref<string>('Testing connection...')\nconst adminMode = ref(false)\n", appPath);
-      app = replaceOnce(app, '  <div v-else-if="session" class="min-h-screen bg-gray-100">', '  <AdminPanel v-else-if="session && adminMode" :token="session.access_token" :current-user-id="user?.id" @back="adminMode = false" />\n  <div v-else-if="session" class="min-h-screen bg-gray-100">', appPath);
+      app = replaceOnce(app, '  <div v-else-if="session" class="min-h-screen bg-gray-100">', '  <AdminPanel v-else-if="session && adminMode" :token="session.access_token" :current-user-id="user?.id" :managed-auth="true" @back="adminMode = false" />\n  <div v-else-if="session" class="min-h-screen bg-gray-100">', appPath);
       app = replaceOnce(app, '            <button \n              @click="signOut"', '            <button @click="adminMode = true" class="mr-4 rounded-md bg-gray-100 px-4 py-2 text-sm">Admin</button>\n            <button \n              @click="signOut"', appPath);
     } else {
       app = replaceOnce(app, "const token = ref<string | null>(localStorage.getItem('token'))\n", "const token = ref<string | null>(localStorage.getItem('token'))\nconst adminMode = ref(false)\n", appPath);

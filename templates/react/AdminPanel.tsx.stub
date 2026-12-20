@@ -13,16 +13,18 @@ interface AdminPanelProps {
   token?: string;
   getToken?: () => Promise<string | null>;
   currentUserId?: string;
+  managedAuth?: boolean;
   onBack: () => void;
 }
 
-export default function AdminPanel({ token, getToken, currentUserId, onBack }: AdminPanelProps) {
+export default function AdminPanel({ token, getToken, currentUserId, managedAuth = false, onBack }: AdminPanelProps) {
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [totalUsers, setTotalUsers] = useState(0);
   const [adminCount, setAdminCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [pendingId, setPendingId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [newProviderId, setNewProviderId] = useState("");
   const [newName, setNewName] = useState("");
   const [newEmail, setNewEmail] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -71,20 +73,29 @@ export default function AdminPanel({ token, getToken, currentUserId, onBack }: A
     setCreating(true);
     setError(null);
     try {
+      const payload = managedAuth
+        ? {
+            id: newProviderId.trim(),
+            name: newName.trim(),
+            email: newEmail.trim(),
+            role: newRole,
+          }
+        : {
+            name: newName.trim(),
+            email: newEmail.trim(),
+            password: newPassword,
+            role: newRole,
+          };
       const response = await adminFetch("/users", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: newName.trim(),
-          email: newEmail.trim(),
-          password: newPassword,
-          role: newRole,
-        }),
+        body: JSON.stringify(payload),
       });
       if (!response.ok) {
         const body = await response.json().catch(() => null) as { error?: string; detail?: string } | null;
         throw new Error(body?.error || body?.detail || `Could not create user (${response.status}).`);
       }
+      setNewProviderId("");
       setNewName("");
       setNewEmail("");
       setNewPassword("");
@@ -161,7 +172,11 @@ export default function AdminPanel({ token, getToken, currentUserId, onBack }: A
               <form onSubmit={(event) => void createUser(event)} className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
                 <input type="text" required minLength={2} placeholder="Full name" value={newName} onChange={(event) => setNewName(event.target.value)} className="rounded-md border border-gray-300 px-3 py-2 text-sm" />
                 <input type="email" required placeholder="user@example.com" value={newEmail} onChange={(event) => setNewEmail(event.target.value)} className="rounded-md border border-gray-300 px-3 py-2 text-sm" />
-                <input type="password" required minLength={8} placeholder="Password (min 8 chars)" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} className="rounded-md border border-gray-300 px-3 py-2 text-sm" />
+                {managedAuth ? (
+                  <input type="text" required placeholder="Provider user ID" value={newProviderId} onChange={(event) => setNewProviderId(event.target.value)} className="rounded-md border border-gray-300 px-3 py-2 text-sm" />
+                ) : (
+                  <input type="password" required minLength={8} placeholder="Password (min 8 chars)" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} className="rounded-md border border-gray-300 px-3 py-2 text-sm" />
+                )}
                 <select value={newRole} onChange={(event) => setNewRole(event.target.value as "USER" | "ADMIN")} className="rounded-md border border-gray-300 px-3 py-2 text-sm">
                   <option value="USER">USER</option>
                   <option value="ADMIN">ADMIN</option>

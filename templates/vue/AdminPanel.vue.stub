@@ -10,7 +10,7 @@ interface AdminUser {
   created_at?: string
 }
 
-const props = defineProps<{ token?: string; getToken?: () => Promise<string | null>; currentUserId?: string }>()
+const props = defineProps<{ token?: string; getToken?: () => Promise<string | null>; currentUserId?: string; managedAuth?: boolean }>()
 const emit = defineEmits<{ back: [] }>()
 const users = ref<AdminUser[]>([])
 const totalUsers = ref(0)
@@ -18,6 +18,7 @@ const adminCount = ref(0)
 const loading = ref(true)
 const pendingId = ref<string | null>(null)
 const creating = ref(false)
+const newProviderId = ref('')
 const newName = ref('')
 const newEmail = ref('')
 const newPassword = ref('')
@@ -60,20 +61,29 @@ const createUser = async () => {
   creating.value = true
   error.value = null
   try {
+    const payload = props.managedAuth
+      ? {
+          id: newProviderId.value.trim(),
+          name: newName.value.trim(),
+          email: newEmail.value.trim(),
+          role: newRole.value,
+        }
+      : {
+          name: newName.value.trim(),
+          email: newEmail.value.trim(),
+          password: newPassword.value,
+          role: newRole.value,
+        }
     const response = await adminFetch('/users', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name: newName.value.trim(),
-        email: newEmail.value.trim(),
-        password: newPassword.value,
-        role: newRole.value,
-      }),
+      body: JSON.stringify(payload),
     })
     if (!response.ok) {
       const body = await response.json().catch(() => null) as { error?: string; detail?: string } | null
       throw new Error(body?.error || body?.detail || `Could not create user (${response.status}).`)
     }
+    newProviderId.value = ''
     newName.value = ''
     newEmail.value = ''
     newPassword.value = ''
@@ -146,7 +156,8 @@ watch(() => props.token, () => void loadData(), { immediate: true })
           <form class="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5" @submit.prevent="void createUser()">
             <input v-model="newName" type="text" required minlength="2" placeholder="Full name" class="rounded-md border border-gray-300 px-3 py-2 text-sm" />
             <input v-model="newEmail" type="email" required placeholder="user@example.com" class="rounded-md border border-gray-300 px-3 py-2 text-sm" />
-            <input v-model="newPassword" type="password" required minlength="8" placeholder="Password (min 8 chars)" class="rounded-md border border-gray-300 px-3 py-2 text-sm" />
+            <input v-if="props.managedAuth" v-model="newProviderId" type="text" required placeholder="Provider user ID" class="rounded-md border border-gray-300 px-3 py-2 text-sm" />
+            <input v-else v-model="newPassword" type="password" required minlength="8" placeholder="Password (min 8 chars)" class="rounded-md border border-gray-300 px-3 py-2 text-sm" />
             <select v-model="newRole" class="rounded-md border border-gray-300 px-3 py-2 text-sm">
               <option value="USER">USER</option>
               <option value="ADMIN">ADMIN</option>

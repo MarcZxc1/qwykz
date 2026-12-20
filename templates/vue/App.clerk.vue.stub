@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, watch } from 'vue'
 import { SignIn, SignUp, UserButton, useAuth } from '@clerk/vue'
 
 const isLogin = ref(true)
@@ -8,6 +8,10 @@ const { isSignedIn, getToken } = useAuth()
 
 onMounted(() => {
   testBackend()
+})
+
+watch(isSignedIn, () => {
+  void testBackend()
 })
 
 const testBackend = async () => {
