@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { readTemplate } from "../../template-engine";
 import type { ProjectOptions } from "../../types";
 import { generateDbPassword } from "../shared/files";
-import { resolveDockerCompose } from "../shared/runtime";
+import { formatEnvValue, resolveDockerCompose } from "../shared/runtime";
 
 export async function generateLaravelProject(options: ProjectOptions, rootDir = process.cwd()) {
   if (!Bun.which("composer") || !Bun.which("php")) {
@@ -86,7 +86,8 @@ export async function generateLaravelProject(options: ProjectOptions, rootDir = 
   const apiRoutePath = join(targetDir, "routes/api.php");
   const stub = await readTemplate("laravel/routes/api.stub");
   const existing = await Bun.file(apiRoutePath).text();
-  await Bun.write(apiRoutePath, existing + "\n" + stub);
+  const cacheRoute = options.cachingTarget !== "none" ? await readTemplate("laravel/routes/cache.stub") : "";
+  await Bun.write(apiRoutePath, existing + "\n" + stub + cacheRoute);
 
   console.log(`\n🔑 Enabling API Tokens on User Model...`);
   const userModelPath = join(targetDir, "app/Models/User.php");
@@ -161,11 +162,12 @@ export async function generateLaravelProject(options: ProjectOptions, rootDir = 
   if (options.cachingTarget === "upstash") {
     envContent = envContent.replace("CACHE_STORE=database", "CACHE_STORE=redis");
     envContent = envContent.replace("SESSION_DRIVER=database", "SESSION_DRIVER=redis");
-    envContent += "\n# Upstash Redis\nREDIS_CLIENT=predis\nREDIS_HOST=your-upstash-endpoint\nREDIS_PASSWORD=your-upstash-password\nREDIS_PORT=6379\n";
+    envContent = envContent.replace(/^REDIS_CLIENT=.*$/m, "REDIS_CLIENT=predis");
+    envContent += `\n# Upstash Redis\nREDIS_URL=${formatEnvValue(options.upstashRedisUrl || "rediss://default:your-upstash-password@your-upstash-endpoint:6379")}\n`;
   } else if (options.cachingTarget === "docker") {
     envContent = envContent.replace("CACHE_STORE=database", "CACHE_STORE=redis");
     envContent = envContent.replace("SESSION_DRIVER=database", "SESSION_DRIVER=redis");
-    envContent += "\nREDIS_CLIENT=predis";
+    envContent = envContent.replace(/^REDIS_CLIENT=.*$/m, "REDIS_CLIENT=predis");
     envContent = envContent.replace("REDIS_HOST=127.0.0.1", "REDIS_HOST=127.0.0.1");
     envContent = envContent.replace("REDIS_PORT=6379", `REDIS_PORT=${options.redisPort}`);
   }

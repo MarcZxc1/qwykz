@@ -1,6 +1,7 @@
 import type { Request, Response, NextFunction } from "express";
 import { verify } from "jsonwebtoken";
 import { HttpError } from "./error.middleware";
+import { prisma } from "../lib/prisma";
 
 const JWT_SECRET = process.env.JWT_SECRET;
 if (!JWT_SECRET) {
@@ -30,13 +31,22 @@ export function authMiddleware(req: AuthRequest, _res: Response, next: NextFunct
 }
 
 export function requireRole(roles: string[]) {
-  return (req: AuthRequest, _res: Response, next: NextFunction) => {
+  return async (req: AuthRequest, _res: Response, next: NextFunction) => {
     if (!req.user) {
       return next(new HttpError(401, "Authentication required"));
     }
-    if (!roles.includes(req.user.role)) {
-      return next(new HttpError(403, "Forbidden: Insufficient role permissions"));
+    try {
+      const account = await prisma.user.findUnique({
+        where: { id: req.user.id },
+        select: { role: true },
+      });
+      if (!account || !roles.includes(account.role)) {
+        return next(new HttpError(403, "Forbidden: Insufficient role permissions"));
+      }
+      req.user.role = account.role;
+      next();
+    } catch (error) {
+      next(error);
     }
-    next();
   };
 }

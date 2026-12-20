@@ -1,0 +1,13 @@
+"use client";
+
+import { useAuth } from "@clerk/nextjs";
+import { useRouter } from "next/navigation";
+import AdminPanel from "./AdminPanel";
+
+export default function AdminPage() {
+  const { isLoaded, isSignedIn, userId, getToken } = useAuth();
+  const router = useRouter();
+  if (!isLoaded) return <p>Loading...</p>;
+  if (!isSignedIn) return <a href="/">Sign in to manage users.</a>;
+  return <AdminPanel getToken={getToken} currentUserId={userId ?? undefined} managedAuth onBack={() => router.push("/")} />;
+}

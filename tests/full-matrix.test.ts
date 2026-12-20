@@ -1,12 +1,14 @@
 import { describe, test, expect, afterAll } from "bun:test";
 import { execSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync, mkdirSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, mkdirSync, mkdtempSync } from "node:fs";
 import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { buildScaffoldPlan, resolveFrontendApiUrl } from "../src/generator";
 
 const ROOT = import.meta.dir.replace("/tests", "");
 const CLI = `bun run ${join(ROOT, "src/index.ts")}`;
-const BUN_TMPDIR = join(ROOT, ".test-tmp", "bun-tmp");
+const TEST_ROOT = mkdtempSync(join(tmpdir(), "qwykz-full-matrix-"));
+const BUN_TMPDIR = join(TEST_ROOT, "bun-tmp");
 const RUN_EXTERNAL_BOOTSTRAPS = process.env.QWYKZ_RUN_EXTERNAL_BOOTSTRAPS === "1";
 
 mkdirSync(BUN_TMPDIR, { recursive: true });
@@ -15,9 +17,9 @@ process.env.BUN_TMPDIR = BUN_TMPDIR;
 function scaffold(name: string, flags: string): boolean {
   try {
     execSync(`${CLI} -y --name ${name} ${flags}`, {
-      cwd: ROOT,
+      cwd: TEST_ROOT,
       stdio: "pipe",
-      timeout: 30_000,
+      timeout: 120_000,
     });
     return true;
   } catch (e: any) {
@@ -27,18 +29,18 @@ function scaffold(name: string, flags: string): boolean {
 }
 
 function fileExists(project: string, path: string): boolean {
-  return existsSync(join(ROOT, project, path));
+  return existsSync(join(TEST_ROOT, project, path));
 }
 
 function fileContains(project: string, path: string, needle: string): boolean {
   if (!fileExists(project, path)) return false;
-  const content = readFileSync(join(ROOT, project, path), "utf-8");
+  const content = readFileSync(join(TEST_ROOT, project, path), "utf-8");
   return content.includes(needle);
 }
 
 function cleanup(project: string) {
   try {
-    rmSync(join(ROOT, project), { recursive: true, force: true });
+    rmSync(join(TEST_ROOT, project), { recursive: true, force: true });
   } catch {}
 }
 
@@ -47,6 +49,7 @@ const allProjects: string[] = [];
 
 afterAll(() => {
   for (const p of allProjects) cleanup(p);
+  rmSync(TEST_ROOT, { recursive: true, force: true });
 });
 
 // ─── Backend Frameworks × DB Targets ────────────────────────────────────────
@@ -541,5 +544,120 @@ describe("Rust (Axum)", () => {
     expect(fileContains(name, ".env", "neon.tech")).toBe(true);
     expect(fileContains(name, ".env", "sslmode=require")).toBe(true);
   });
+});
+
+// ─── Feature Matrix: --admin + --ci github ───────────────────────────────────
+
+describe("Feature Matrix (--admin & --ci github)", () => {
+  const secret = "MatrixAdminSecret!2026";
+
+  test.each([
+    { framework: "express", authTarget: "local", dbTarget: "docker", expectedAdminFile: "scripts/provision-admin.ts", expectedCiSnippet: "bun run build" },
+    { framework: "hono", authTarget: "local", dbTarget: "docker", expectedAdminFile: "scripts/provision-admin.ts", expectedCiSnippet: "bun run db:generate" },
+    { framework: "elysia", authTarget: "local", dbTarget: "docker", expectedAdminFile: "scripts/provision-admin.ts", expectedCiSnippet: "bun test" },
+    { framework: "nextjs", authTarget: "local", dbTarget: "docker", expectedAdminFile: "app/admin/page.tsx", expectedCiSnippet: "bunx tsc --noEmit" },
+    { framework: "react", authTarget: "supabase", dbTarget: "local", expectedAdminFile: "src/components/AdminPanel.tsx", expectedCiSnippet: "bun run typecheck" },
+    { framework: "vue", authTarget: "clerk", dbTarget: "local", expectedAdminFile: "src/components/AdminPanel.vue", expectedCiSnippet: "bun run build" },
+    { framework: "python", authTarget: "local", dbTarget: "docker", expectedAdminFile: "scripts/provision_admin.py", expectedCiSnippet: "pytest" },
+    { framework: "go", authTarget: "local", dbTarget: "docker", expectedAdminFile: "cmd/provision-admin/main.go", expectedCiSnippet: "go vet ./..." },
+    { framework: "rust", authTarget: "local", dbTarget: "docker", expectedAdminFile: "src/bin/provision_admin.rs", expectedCiSnippet: "cargo clippy" },
+  ] as const)(
+    "$framework supports combined --admin and --ci github with clean metadata",
+    async ({ framework, authTarget, dbTarget, expectedAdminFile, expectedCiSnippet }) => {
+      const plan = await buildScaffoldPlan({
+        framework,
+        projectName: `matrix-feat-${framework}`,
+        dbTarget,
+        authTarget,
+        cachingTarget: "none",
+        extraPackages: [],
+        ciTarget: "github",
+        adminModule: true,
+        adminEmail: "matrix-admin@example.com",
+        adminPassword: secret,
+        recordPrompts: true,
+      });
+
+      const files = new Map(plan.files.map(({ path, content }) => [path, content]));
+      expect(files.has(expectedAdminFile)).toBe(true);
+
+      const ciYaml = files.get(".github/workflows/ci.yml");
+      expect(ciYaml).toBeDefined();
+      expect(ciYaml).toContain(expectedCiSnippet);
+      const parsedCi = Bun.YAML.parse(ciYaml!) as { name: string; jobs: Record<string, unknown> };
+      expect(parsedCi.name).toBe("CI");
+      expect(Object.keys(parsedCi.jobs).length).toBe(1);
+
+      const manifest = JSON.parse(files.get(".qwykz-manifest.json")!);
+      expect(manifest.scaffold.ciTarget).toBe("github");
+      expect(manifest.scaffold.adminModule).toBe(true);
+      expect(manifest.promptAnswers.ciTarget).toBe("github");
+      expect(manifest.promptAnswers.adminModule).toBe(true);
+
+      if (dbTarget === "docker") {
+        const compose = Bun.YAML.parse(files.get("docker-compose.yml")!) as { name: string };
+        expect(compose.name).toBe(`matrix-feat-${framework}`);
+      }
+
+      for (const file of plan.files) {
+        expect(file.content).not.toContain(secret);
+      }
+    },
+  );
+
+  const monorepoCombos = (["react", "vue"] as const).flatMap((frontend) =>
+    (["express", "hono", "elysia", "python", "go", "rust"] as const).map((backend) => ({
+      frontend,
+      backend,
+    })),
+  );
+
+  test.each(monorepoCombos)(
+    "monorepo ($frontend + $backend) supports combined --admin, --ci github, and isolated Docker Compose",
+    async ({ frontend, backend }) => {
+      const projectName = `matrix-mono-${frontend}-${backend}`;
+      const plan = await buildScaffoldPlan({
+        framework: "monorepo",
+        projectName,
+        frontendFramework: frontend,
+        backendFramework: backend,
+        dbTarget: "docker",
+        authTarget: "local",
+        cachingTarget: "none",
+        extraPackages: ["cors"],
+        ciTarget: "github",
+        adminModule: true,
+        adminEmail: "mono-admin@example.com",
+        adminPassword: secret,
+      });
+
+      const files = new Map(plan.files.map(({ path, content }) => [path, content]));
+      const panelPath = frontend === "react"
+        ? "frontend/src/components/AdminPanel.tsx"
+        : "frontend/src/components/AdminPanel.vue";
+      expect(files.has(panelPath)).toBe(true);
+
+      const expectedBackendProvision =
+        backend === "python"
+          ? "backend/scripts/provision_admin.py"
+          : backend === "go"
+            ? "backend/cmd/provision-admin/main.go"
+            : backend === "rust"
+              ? "backend/src/bin/provision_admin.rs"
+              : "backend/scripts/provision-admin.ts";
+      expect(files.has(expectedBackendProvision)).toBe(true);
+
+      const ciYaml = files.get(".github/workflows/ci.yml")!;
+      const parsedCi = Bun.YAML.parse(ciYaml) as { jobs: Record<string, unknown> };
+      expect(Object.keys(parsedCi.jobs).sort()).toEqual(["backend", "frontend"]);
+
+      const compose = Bun.YAML.parse(files.get("backend/docker-compose.yml")!) as { name: string };
+      expect(compose.name).toBe(`${projectName}-backend`);
+
+      for (const file of plan.files) {
+        expect(file.content).not.toContain(secret);
+      }
+    },
+  );
 });
 

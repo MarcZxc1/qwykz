@@ -1,0 +1,16 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { AuthProvider, useAuth } from "@/lib/AuthContext";
+import AdminPanel from "./AdminPanel";
+
+function Dashboard() {
+  const { session, user } = useAuth();
+  const router = useRouter();
+  if (!session) return <a href="/">Sign in to manage users.</a>;
+  return <AdminPanel token={session.access_token} currentUserId={user?.id} managedAuth onBack={() => router.push("/")} />;
+}
+
+export default function AdminPage() {
+  return <AuthProvider><Dashboard /></AuthProvider>;
+}

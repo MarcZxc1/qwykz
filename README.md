@@ -128,6 +128,14 @@ qwykz --yes \
 | `--preset <name>` | Scaffold from a curated preset (`rust`, `go`, `python`, `elysia`, `react-rust`, `nextjs`, etc.) |
 | `--list-presets` | List all curated stack presets and exit |
 | `--ci <target>` | Generate a stack-tailored CI workflow (`github` writes `.github/workflows/ci.yml`, `none` skips) |
+| `--admin` | Add opt-in Admin module with role-protected endpoints, UI, and initial admin provisioning |
+| `--admin-email`, `--admin-password` | Initial admin credentials for local, Supabase & Clerk Auth provisioning (`QWYKZ_ADMIN_*` env fallbacks) |
+| `--supabase-db-url`, `--supabase-direct-url` | Populate Supabase PostgreSQL `DATABASE_URL` / `DIRECT_URL` in `.env` (`QWYKZ_SUPABASE_*` env fallbacks) |
+| `--neon-db-url`, `--neon-direct-url` | Populate Neon pooled/direct PostgreSQL URLs (`QWYKZ_NEON_DB_URL`, `QWYKZ_NEON_DIRECT_URL`) |
+| `--upstash-url`, `--upstash-token` | Populate Upstash REST credentials for Node APIs and Next.js (`QWYKZ_UPSTASH_URL`, `QWYKZ_UPSTASH_TOKEN`) |
+| `--upstash-redis-url` | Populate Laravel's Upstash TLS Redis URL (`QWYKZ_UPSTASH_REDIS_URL`) |
+| `--supabase-url`, `--supabase-anon-key` | Populate Supabase Auth URL & anon key in backend/frontend `.env` |
+| `--clerk-publishable-key`, `--clerk-secret-key` | Populate Clerk Auth keys in backend/frontend `.env` |
 | `--learn` | Generate clean project skeleton with zero finished boilerplate + feature milestone guide (`GUIDE.md`) |
 | `--yes`, `-y` | Skip prompts and accept defaults/flags |
 | `--name <string>` | Project directory name |

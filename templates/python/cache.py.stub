@@ -1,0 +1,19 @@
+from uuid import uuid4
+
+from fastapi import APIRouter, HTTPException
+from app.core.redis import redis_client
+
+router = APIRouter()
+
+
+@router.get("")
+async def cache_probe():
+    key = f"qwykz:cache-probe:{uuid4()}"
+    try:
+        await redis_client.set(key, "ok", ex=30)
+        if await redis_client.get(key) == "ok":
+            await redis_client.delete(key)
+            return {"status": "ok"}
+    except Exception:
+        pass
+    raise HTTPException(status_code=503, detail="Cache unavailable")

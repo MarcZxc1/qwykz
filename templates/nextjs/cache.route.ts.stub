@@ -1,0 +1,19 @@
+import { randomUUID } from "node:crypto";
+import { NextResponse } from "next/server";
+import { redis } from "@/lib/redis";
+
+export const dynamic = "force-dynamic";
+
+export async function GET() {
+  const key = `qwykz:cache-probe:${randomUUID()}`;
+  try {
+    await redis.set(key, "ok", {{CACHE_EXPIRY}});
+    if (await redis.get(key) === "ok") {
+      await redis.del(key);
+      return NextResponse.json({ status: "ok" });
+    }
+  } catch {
+    // Keep connection details private. The key expires automatically.
+  }
+  return NextResponse.json({ status: "unavailable" }, { status: 503 });
+}

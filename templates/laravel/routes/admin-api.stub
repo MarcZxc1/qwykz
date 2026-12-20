@@ -2,6 +2,7 @@
 Route::middleware(['auth:sanctum', \App\Http\Middleware\EnsureAdmin::class])->prefix('admin')->group(function () {
     Route::get('/stats', [\App\Http\Controllers\Api\AdminController::class, 'stats']);
     Route::get('/users', [\App\Http\Controllers\Api\AdminController::class, 'users']);
+    Route::post('/users', [\App\Http\Controllers\Api\AdminController::class, 'createUser']);
     Route::patch('/users/{id}/role', [\App\Http\Controllers\Api\AdminController::class, 'updateRole']);
     Route::delete('/users/{id}', [\App\Http\Controllers\Api\AdminController::class, 'deleteUser']);
 });

@@ -147,11 +147,11 @@ function Dashboard() {
   useEffect(() => {
     async function testBackend() {
       try {
-        const res = await fetch("/api/health");
+        const res = await fetch("/api/me", { headers: { Authorization: `Bearer ${session?.access_token}` } });
         if (res.ok) {
-          setBackendStatus("Connected! (Authentication token ready)");
+          setBackendStatus("Connected! (Session verified by API)");
         } else {
-          setBackendStatus("Failed to connect to Next.js API.");
+          setBackendStatus("Next.js API authentication failed.");
         }
       } catch (err) {
         setBackendStatus("Next.js API is unreachable.");

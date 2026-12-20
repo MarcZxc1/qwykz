@@ -26,7 +26,18 @@ export interface ProjectOptions {
   extraPackages: ExtraPackage[];
   frontendFramework?: Framework;
   backendFramework?: Framework;
+  // Runtime-only managed provider credentials (written to .env, never to manifest/docs)
   supabaseDbUrl?: string;
+  supabaseDirectUrl?: string;
+  supabaseUrl?: string;
+  supabaseAnonKey?: string;
+  clerkPublishableKey?: string;
+  clerkSecretKey?: string;
+  neonDbUrl?: string;
+  neonDirectUrl?: string;
+  upstashUrl?: string;
+  upstashToken?: string;
+  upstashRedisUrl?: string;
   dbPort?: number;
   redisPort?: number;
   // P1: Trust & Predictability flags
@@ -44,6 +55,9 @@ export interface ProjectOptions {
   ciTarget?: CiTarget;
   // Opt-in functional Admin module with role-protected endpoints and UI
   adminModule?: boolean;
+  // Runtime-only initial administrator credentials (never written to manifest/files)
+  adminEmail?: string;
+  adminPassword?: string;
 }
 
 /** A record of a single file that will be generated. */

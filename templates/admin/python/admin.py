@@ -1,15 +1,17 @@
+import re
 from collections.abc import AsyncIterator
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict
+from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import func, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
 
 from app.api.deps import get_current_user, get_db, oauth2_scheme, require_role
 from app.core.db import engine
+from app.core.security import get_password_hash
 from app.models.user import RoleEnum, User, UserRead
 
 router = APIRouter()
@@ -18,6 +20,29 @@ router = APIRouter()
 class RoleUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     role: RoleEnum
+
+
+class AdminUserCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=2, max_length=100)
+    email: str
+    password: str = Field(min_length=8, max_length=128)
+    role: RoleEnum = RoleEnum.USER
+
+    @field_validator("email")
+    @classmethod
+    def validate_email(cls, value: str) -> str:
+        normalized = value.strip().lower()
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", normalized):
+            raise ValueError("Invalid email address")
+        return normalized
+
+    @field_validator("role")
+    @classmethod
+    def validate_role(cls, value: RoleEnum) -> RoleEnum:
+        if value not in (RoleEnum.USER, RoleEnum.ADMIN):
+            raise ValueError("Invalid role. Must be USER or ADMIN.")
+        return value
 
 
 async def get_admin_write_session() -> AsyncIterator[AsyncSession]:
@@ -77,6 +102,30 @@ async def list_users(
 ) -> dict[str, list[UserRead]]:
     result = await session.execute(select(User).order_by(User.created_at.desc()))
     return {"users": result.scalars().all()}
+
+
+@router.post("/users", status_code=status.HTTP_201_CREATED)
+async def create_user(
+    body: AdminUserCreate,
+    session: Annotated[AsyncSession, Depends(get_admin_write_session)],
+    current_user: Annotated[User, Depends(get_admin_writer)],
+) -> dict[str, UserRead]:
+    actor_role = await session.scalar(select(User.role).where(User.id == current_user.id))
+    if actor_role != RoleEnum.ADMIN:
+        raise HTTPException(status_code=403, detail="Administrator access is required")
+    existing = await session.scalar(select(User.id).where(User.email == body.email))
+    if existing is not None:
+        raise HTTPException(status_code=409, detail="A user with this email already exists")
+    user = User(
+        name=body.name.strip(),
+        email=body.email,
+        password=get_password_hash(body.password),
+        role=body.role,
+    )
+    session.add(user)
+    await session.commit()
+    await session.refresh(user)
+    return {"user": user}
 
 
 @router.patch("/users/{user_id}/role")

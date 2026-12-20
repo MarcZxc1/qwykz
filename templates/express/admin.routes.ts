@@ -4,6 +4,7 @@ import { requireAdmin } from "../middlewares/admin.guard";
 import {
   getStats,
   listAllUsers,
+  createUser,
   updateUserRole,
   deleteUser,
 } from "../controllers/admin.controller";
@@ -18,6 +19,9 @@ adminRouter.get("/stats", getStats);
 
 // GET /api/admin/users - List all users
 adminRouter.get("/users", listAllUsers);
+
+// POST /api/admin/users - Create a new user
+adminRouter.post("/users", createUser);
 
 // PATCH /api/admin/users/:id/role - Update user role
 adminRouter.patch("/users/:id/role", updateUserRole);

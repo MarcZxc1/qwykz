@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { buildScaffoldPlan, writePlan } from "./generator";
+import { canRunAutomaticAdminProvisioning } from "./generator/admin-module";
 import { renderDryRun, renderPackageAudit } from "./dry-run";
 import { getProjectCapability } from "./capability/matrix";
 import {
@@ -22,7 +23,7 @@ function outputFrom(stream: ReadableStream<Uint8Array> | number | null | undefin
   return new Response(stream).text();
 }
 
-function formatCommandFailure(command: string[], exitCode: number, output: string) {
+export function formatCommandFailure(command: string[], exitCode: number, output: string) {
   const cmdStr = command.join(" ");
   const details = output.trim();
   const truncatedDetails = details.length > 16_000
@@ -34,7 +35,7 @@ function formatCommandFailure(command: string[], exitCode: number, output: strin
     "    • Re-run with --verbose to stream command output live",
   ];
 
-  if (cmdStr.startsWith("bun ") || cmdStr.startsWith("bunx ")) {
+  if (cmdStr.startsWith("bun install") || cmdStr.startsWith("bunx ")) {
     suggestions.push(
       "    • Check your internet connection and npm registry access",
       "    • Ensure Bun is installed and up-to-date (https://bun.sh)",
@@ -55,8 +56,13 @@ function formatCommandFailure(command: string[], exitCode: number, output: strin
   if (cmdStr.startsWith("psql ") || cmdStr.startsWith("createdb ")) {
     suggestions.push("    • Ensure local PostgreSQL is running and the postgres user can create databases");
   }
-  if (cmdStr.includes("prisma")) {
-    suggestions.push("    • Ensure your DATABASE_URL is correct in .env");
+  if (cmdStr.includes("prisma") || cmdStr.includes("db:push") || details.includes("P1001") || details.includes("prisma")) {
+    suggestions.push("    • Ensure your DATABASE_URL and DIRECT_URL are correct in .env");
+  }
+  if (details.includes("P1001") && details.includes("supabase.co")) {
+    suggestions.push(
+      "    • Supabase direct hosts (db.<ref>.supabase.co:5432) are IPv6-only; on IPv4 networks, set DIRECT_URL to your Supabase Session Pooler URL (*.pooler.supabase.com:5432)",
+    );
   }
 
   return [
@@ -93,8 +99,19 @@ async function ensureLocalPostgresDatabase(projectName: string, cwd: string) {
   }
 }
 
-export async function runCommand(command: string[], cwd: string, ignoreFailure = false): Promise<string> {
+export async function runCommand(
+  command: string[],
+  cwd: string,
+  ignoreFailure = false,
+  extraEnv?: Record<string, string>,
+): Promise<string> {
   try {
+    // Prevent ambient parent shell database URLs from overriding the newly
+    // scaffolded project's own .env during setup commands (Prisma, SQLx, etc.).
+    const childEnv: Record<string, string | undefined> = { ...process.env, ...extraEnv };
+    delete childEnv.DATABASE_URL;
+    delete childEnv.DIRECT_URL;
+
     const proc = Bun.spawn({
       // Pass arguments directly instead of re-parsing them through a shell. This
       // preserves paths with spaces and avoids losing the child environment.
@@ -103,7 +120,7 @@ export async function runCommand(command: string[], cwd: string, ignoreFailure =
       stdout: isVerbose ? "inherit" : "pipe",
       stderr: isVerbose ? "inherit" : "pipe",
       stdin: "inherit",
-      env: { ...process.env },
+      env: childEnv,
     });
 
     const stdout = outputFrom(proc.stdout);
@@ -127,6 +144,65 @@ export async function runCommand(command: string[], cwd: string, ignoreFailure =
   }
 }
 
+async function startFreshDockerServices(
+  cwd: string,
+  s: any,
+  label = "Docker containers",
+) {
+  s.message(`🐳 Cleaning stale ${label} volumes...`);
+  try {
+    await runCommand(["docker", "compose", "down", "-v", "--remove-orphans"], cwd);
+  } catch (e) {}
+  s.message(`🐳 Booting up ${label}...`);
+  await runCommand(
+    ["docker", "compose", "up", "-d", "--wait", "--wait-timeout", "120"],
+    cwd,
+  );
+}
+
+async function provisionInitialAdmin(
+  backendFramework: string,
+  cwd: string,
+  options: Awaited<ReturnType<typeof promptForProjectOptions>>,
+  s: any,
+) {
+  if (!canRunAutomaticAdminProvisioning(options)) {
+    return;
+  }
+
+  let command: string[];
+  switch (backendFramework) {
+    case "express":
+    case "hono":
+    case "elysia":
+    case "nextjs":
+      command = ["bun", "run", "admin:provision"];
+      break;
+    case "laravel":
+      command = ["php", "artisan", "qwykz:provision-admin"];
+      break;
+    case "python": {
+      const pyCmd = process.platform === "win32" ? "venv\\Scripts\\python" : "venv/bin/python";
+      command = [pyCmd, "-m", "scripts.provision_admin"];
+      break;
+    }
+    case "go":
+      command = ["go", "run", "./cmd/provision-admin"];
+      break;
+    case "rust":
+      command = ["cargo", "run", "--bin", "provision_admin"];
+      break;
+    default:
+      return;
+  }
+
+  s.message(`🔐 Provisioning initial admin account (${options.adminEmail})...`);
+  await runCommand(command, cwd, false, {
+    QWYKZ_ADMIN_EMAIL: options.adminEmail!,
+    QWYKZ_ADMIN_PASSWORD: options.adminPassword!,
+  });
+}
+
 async function runSetupCommands(
   options: Awaited<ReturnType<typeof promptForProjectOptions>>,
   s: any
@@ -143,21 +219,14 @@ async function runSetupCommands(
     }
 
     if (options.dbTarget === "docker" || options.cachingTarget === "docker") {
-      s.message("🐳 Cleaning stale Docker volumes...");
-      try {
-        await runCommand(["docker", "compose", "down", "-v", "--remove-orphans"], targetDir);
-      } catch (e) {}
-      s.message("🐳 Booting up Docker containers...");
-      await runCommand(
-        ["docker", "compose", "up", "-d", "--wait", "--wait-timeout", "120"],
-        targetDir,
-      );
+      await startFreshDockerServices(targetDir, s);
     }
 
     s.message("◓ Generating Prisma Client...");
     await runCommand(["bun", "run", "db:generate"], targetDir);
     s.message("🚀 Pushing database schema...");
     await runCommand(["bun", "run", "db:push"], targetDir);
+    await provisionInitialAdmin(options.framework, targetDir, options, s);
     
     s.message("🧪 Running automated test suite...");
     await runCommand(["bun", "test"], targetDir);
@@ -173,48 +242,48 @@ async function runSetupCommands(
     
     if (["express", "hono", "elysia"].includes(options.backendFramework as string)) {
       if (options.dbTarget === "docker" || options.cachingTarget === "docker") {
-        s.message("🐳 Booting up Backend Docker containers...");
-        await runCommand(["docker", "compose", "up", "-d", "--wait", "--wait-timeout", "120"], backendDir);
+        await startFreshDockerServices(backendDir, s, "Backend Docker containers");
       }
       s.message("◓ Generating Prisma Client...");
       await runCommand(["bun", "run", "db:generate"], backendDir);
       s.message("🚀 Pushing database schema...");
       await runCommand(["bun", "run", "db:push"], backendDir);
+      await provisionInitialAdmin(options.backendFramework as string, backendDir, options, s);
     } else if (options.backendFramework === "laravel") {
       s.message("📦 Installing Laravel Composer dependencies...");
       await runCommand(["composer", "install", "--no-interaction"], backendDir);
       if (options.dbTarget === "docker" || options.cachingTarget === "docker") {
-        s.message("🐳 Booting up Backend Docker containers...");
-        await runCommand(["docker", "compose", "up", "-d", "--wait", "--wait-timeout", "120"], backendDir);
+        await startFreshDockerServices(backendDir, s, "Backend Docker containers");
       }
       s.message("🔑 Generating Laravel app key...");
       await runCommand(["php", "artisan", "key:generate", "--force", "-n"], backendDir, true);
       s.message("🚀 Running database migrations...");
       await runCommand(["php", "artisan", "migrate", "--force", "-n"], backendDir, true);
+      await provisionInitialAdmin("laravel", backendDir, options, s);
     } else if (options.backendFramework === "python") {
       if (options.dbTarget === "docker" || options.cachingTarget === "docker") {
-        s.message("🐳 Booting up Backend Docker containers...");
-        await runCommand(["docker", "compose", "up", "-d", "--wait", "--wait-timeout", "120"], backendDir);
+        await startFreshDockerServices(backendDir, s, "Backend Docker containers");
       }
       s.message("📦 Creating Python virtual environment...");
       await runCommand(["python3", "-m", "venv", "venv"], backendDir);
       s.message("📦 Installing Python dependencies...");
       const pipCmd = process.platform === "win32" ? "venv\\\\Scripts\\\\pip" : "venv/bin/pip";
       await runCommand([pipCmd, "install", "-r", "requirements.txt"], backendDir);
+      await provisionInitialAdmin("python", backendDir, options, s);
     } else if (options.backendFramework === "go") {
       if (options.dbTarget === "docker" || options.cachingTarget === "docker") {
-        s.message("🐳 Booting up Backend Docker containers...");
-        await runCommand(["docker", "compose", "up", "-d", "--wait", "--wait-timeout", "120"], backendDir);
+        await startFreshDockerServices(backendDir, s, "Backend Docker containers");
       }
       s.message("📦 Installing Go modules...");
       await runCommand(["go", "mod", "tidy"], backendDir);
+      await provisionInitialAdmin("go", backendDir, options, s);
     } else if (options.backendFramework === "rust") {
       if (options.dbTarget === "docker" || options.cachingTarget === "docker") {
-        s.message("🐳 Booting up Backend Docker containers...");
-        await runCommand(["docker", "compose", "up", "-d", "--wait", "--wait-timeout", "120"], backendDir);
+        await startFreshDockerServices(backendDir, s, "Backend Docker containers");
       }
       s.message("🚀 Running database migrations (sqlx)...");
       await runCommand(["cargo", "sqlx", "migrate", "run"], backendDir);
+      await provisionInitialAdmin("rust", backendDir, options, s);
     }
   } else if (options.framework === "laravel") {
     s.message("📦 Installing Laravel Composer dependencies...");
@@ -248,13 +317,13 @@ async function runSetupCommands(
     await runCommand(["php", "artisan", "key:generate", "--force", "-n"], targetDir, true);
     s.message("🚀 Running database migrations...");
     await runCommand(["php", "artisan", "migrate", "--force", "-n"], targetDir, true);
+    await provisionInitialAdmin("laravel", targetDir, options, s);
   } else if (options.framework === "react" || options.framework === "vue") {
     s.message("📦 Installing NPM dependencies...");
     await runCommand(["bun", "install"], targetDir);
   } else if (options.framework === "python") {
     if (options.dbTarget === "docker" || options.cachingTarget === "docker") {
-      s.message("🐳 Booting up Docker containers...");
-      await runCommand(["docker", "compose", "up", "-d", "--wait", "--wait-timeout", "120"], targetDir);
+      await startFreshDockerServices(targetDir, s);
     }
     if (options.dbTarget === "local") {
       s.message("📦 Ensuring local PostgreSQL database exists...");
@@ -265,10 +334,10 @@ async function runSetupCommands(
     s.message("📦 Installing Python dependencies...");
     const pipCmd = process.platform === "win32" ? "venv\\\\Scripts\\\\pip" : "venv/bin/pip";
     await runCommand([pipCmd, "install", "-r", "requirements.txt"], targetDir, true);
+    await provisionInitialAdmin("python", targetDir, options, s);
   } else if (options.framework === "go") {
     if (options.dbTarget === "docker" || options.cachingTarget === "docker") {
-      s.message("🐳 Booting up Docker containers...");
-      await runCommand(["docker", "compose", "up", "-d", "--wait", "--wait-timeout", "120"], targetDir);
+      await startFreshDockerServices(targetDir, s);
     }
     if (options.dbTarget === "local") {
       s.message("📦 Ensuring local PostgreSQL database exists...");
@@ -276,15 +345,16 @@ async function runSetupCommands(
     }
     s.message("📦 Installing Go modules...");
     await runCommand(["go", "mod", "tidy"], targetDir);
+    await provisionInitialAdmin("go", targetDir, options, s);
   } else if (options.framework === "rust") {
     if (options.dbTarget === "docker" || options.cachingTarget === "docker") {
-      s.message("🐳 Booting up Docker containers...");
-      await runCommand(["docker", "compose", "up", "-d", "--wait", "--wait-timeout", "120"], targetDir);
+      await startFreshDockerServices(targetDir, s);
     }
     s.message("📦 Setting up Database & Migrations (this may take a minute)...");
     await runCommand(["cargo", "install", "sqlx-cli"], targetDir, true);
     await runCommand(["sqlx", "database", "create"], targetDir, true);
     await runCommand(["sqlx", "migrate", "run"], targetDir);
+    await provisionInitialAdmin("rust", targetDir, options, s);
   }
 }
 

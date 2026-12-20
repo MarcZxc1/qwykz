@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { prisma } from "../lib/prisma";
 import { mutateAdminUser } from "../lib/admin-users";
+import { createAdminUser } from "../lib/admin-create-user";
 import { authMiddleware } from "../middlewares/auth.middleware";
 import { requireAdmin } from "../middlewares/admin.guard";
 
@@ -23,6 +24,12 @@ adminRouter.get("/users", async (c) => {
     orderBy: { createdAt: "desc" },
   });
   return c.json({ users });
+});
+
+adminRouter.post("/users", async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const result = await createAdminUser(c.get("user").id, body);
+  return c.json(result.body, result.status);
 });
 
 adminRouter.patch("/users/:id/role", async (c) => {

@@ -1,5 +1,55 @@
 import { injectVariables, readTemplate } from "../../template-engine";
-import type { AuthTarget, CachingTarget, DbTarget, ExtraPackage } from "../../types";
+import type { AuthTarget, CachingTarget, DbTarget, ExtraPackage, ProjectOptions } from "../../types";
+
+export interface EnvCredentials {
+  supabaseDbUrl?: string;
+  supabaseDirectUrl?: string;
+  supabaseUrl?: string;
+  supabaseAnonKey?: string;
+  clerkPublishableKey?: string;
+  clerkSecretKey?: string;
+  neonDbUrl?: string;
+  neonDirectUrl?: string;
+  upstashUrl?: string;
+  upstashToken?: string;
+  upstashRedisUrl?: string;
+}
+
+export function extractEnvCredentials(options: ProjectOptions): EnvCredentials {
+  return {
+    supabaseDbUrl: options.supabaseDbUrl,
+    supabaseDirectUrl: options.supabaseDirectUrl,
+    supabaseUrl: options.supabaseUrl,
+    supabaseAnonKey: options.supabaseAnonKey,
+    clerkPublishableKey: options.clerkPublishableKey,
+    clerkSecretKey: options.clerkSecretKey,
+    neonDbUrl: options.neonDbUrl,
+    neonDirectUrl: options.neonDirectUrl,
+    upstashUrl: options.upstashUrl,
+    upstashToken: options.upstashToken,
+    upstashRedisUrl: options.upstashRedisUrl,
+  };
+}
+
+export function formatEnvValue(value: string): string {
+  return JSON.stringify(value.replace(/[\r\n]/g, ""));
+}
+
+export function resolveNeonDirectUrl(dbUrl: string): string {
+  const direct = new URL(dbUrl);
+  direct.hostname = direct.hostname.replace(/-pooler(?=\.)/, "");
+  return direct.toString();
+}
+
+export function resolveRedisEnv(cachingTarget: CachingTarget, redisPort = 63790, credentials?: EnvCredentials): string {
+  if (cachingTarget === "docker") {
+    return `\n# Redis Caching (Docker)\nREDIS_URL="redis://127.0.0.1:${redisPort}"\n`;
+  }
+  if (cachingTarget === "upstash") {
+    return `\n# Upstash Redis\nUPSTASH_REDIS_REST_URL=${formatEnvValue(credentials?.upstashUrl || "https://your-endpoint.upstash.io")}\nUPSTASH_REDIS_REST_TOKEN=${formatEnvValue(credentials?.upstashToken || "your-token")}\n`;
+  }
+  return "";
+}
 
 export function resolveBackendPort(framework?: string): number {
   if (framework === "laravel" || framework === "python") return 8000;
@@ -17,6 +67,7 @@ export async function resolveEnvFile(
   dbPort: number = 54320,
   redisPort: number = 63790,
   appPort: number = resolveBackendPort(),
+  credentials?: EnvCredentials,
 ): Promise<string> {
   const variantMap: Record<string, string> = {
     supabase: "express/env.supabase.txt",
@@ -30,20 +81,37 @@ export async function resolveEnvFile(
 
   let authVars = "";
   if (authTarget === "clerk") {
-    authVars = `\n# Clerk Auth\nCLERK_PUBLISHABLE_KEY="YOUR_CLERK_PUBLISHABLE_KEY"\nCLERK_SECRET_KEY="YOUR_CLERK_SECRET_KEY"\n`;
+    const publishableKey = credentials?.clerkPublishableKey || "YOUR_CLERK_PUBLISHABLE_KEY";
+    const secretKey = credentials?.clerkSecretKey || "YOUR_CLERK_SECRET_KEY";
+    authVars = `\n# Clerk Auth\nCLERK_PUBLISHABLE_KEY=${formatEnvValue(publishableKey)}\nCLERK_SECRET_KEY=${formatEnvValue(secretKey)}\n`;
   } else if (authTarget === "supabase") {
-    authVars = `\n# Supabase Auth\nSUPABASE_URL="https://your-project.supabase.co"\nSUPABASE_ANON_KEY="your-anon-key"\n`;
+    const supabaseUrl = credentials?.supabaseUrl || "https://your-project.supabase.co";
+    const supabaseAnonKey = credentials?.supabaseAnonKey || "your-anon-key";
+    authVars = `\n# Supabase Auth\nSUPABASE_URL=${formatEnvValue(supabaseUrl)}\nSUPABASE_ANON_KEY=${formatEnvValue(supabaseAnonKey)}\n`;
   }
 
-  let cachingVars = "";
-  if (cachingTarget === "docker") {
-    cachingVars = `\n# Redis Caching (Docker)\nREDIS_URL="redis://127.0.0.1:${redisPort}"\n`;
-  } else if (cachingTarget === "upstash") {
-    cachingVars = `\n# Upstash Redis\nUPSTASH_REDIS_REST_URL="https://your-endpoint.upstash.io"\nUPSTASH_REDIS_REST_TOKEN="your-token"\n`;
+  const cachingVars = resolveRedisEnv(cachingTarget, redisPort, credentials);
+
+  if (dbTarget === "supabase") {
+    let rendered = injectVariables(raw, serverVars);
+    if (credentials?.supabaseDbUrl) {
+      rendered = rendered.replace(/^DATABASE_URL=.*$/m, `DATABASE_URL=${formatEnvValue(credentials.supabaseDbUrl)}`);
+    }
+    const directUrl = credentials?.supabaseDirectUrl || credentials?.supabaseDbUrl;
+    if (directUrl) {
+      rendered = rendered.replace(/^DIRECT_URL=.*$/m, `DIRECT_URL=${formatEnvValue(directUrl)}`);
+    }
+    return rendered + authVars + cachingVars;
   }
 
-  if (dbTarget === "supabase" || dbTarget === "neon") {
-    return injectVariables(raw, serverVars) + authVars + cachingVars;
+  if (dbTarget === "neon") {
+    let rendered = injectVariables(raw, serverVars);
+    if (credentials?.neonDbUrl) {
+      rendered = rendered.replace(/^DATABASE_URL=.*$/m, () => `DATABASE_URL=${formatEnvValue(credentials.neonDbUrl!)}`);
+    }
+    const directUrl = credentials?.neonDirectUrl || (credentials?.neonDbUrl && resolveNeonDirectUrl(credentials.neonDbUrl));
+    if (directUrl) rendered = rendered.replace(/^DIRECT_URL=.*$/m, () => `DIRECT_URL=${formatEnvValue(directUrl)}`);
+    return rendered + authVars + cachingVars;
   }
 
   const dbName = projectName.replace(/[\\/]/g, "-");
@@ -72,9 +140,13 @@ export async function resolveDockerCompose(
   dbPort: number = 54320,
   redisPort: number = 63790
 ): Promise<string> {
-  let compose = `services:\n`;
-  let volumes = "";
   const containerPrefix = projectName.replace(/[\\/]/g, "-");
+  const composeProjectName = containerPrefix
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, "-")
+    .replace(/^[^a-z0-9]+/, "") || "qwykz";
+  let compose = `name: ${composeProjectName}\n\nservices:\n`;
+  let volumes = "";
 
   if (dbTarget === "docker") {
     compose += `  qwykz-db:
@@ -87,12 +159,18 @@ export async function resolveDockerCompose(
     pids_limit: 200
     environment:
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: ${dbPassword}
-      POSTGRES_DB: ${containerPrefix}
+      # An initialized PostgreSQL volume retains its stored password.
+      POSTGRES_PASSWORD: ${JSON.stringify(dbPassword)}
+      POSTGRES_DB: ${JSON.stringify(containerPrefix)}
     ports:
       - "127.0.0.1:${dbPort}:5432"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d ${containerPrefix}"]
+      # Use the service network address to exercise password authentication.
+      test:
+        - CMD-SHELL
+        - >-
+          PGPASSWORD="$$POSTGRES_PASSWORD" psql -h qwykz-db
+          -U "$$POSTGRES_USER" -d "$$POSTGRES_DB" -w -tAc 'SELECT 1'
       interval: 5s
       timeout: 5s
       retries: 12

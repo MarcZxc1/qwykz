@@ -15,5 +15,8 @@ const childProcess = Bun.spawn({
 
 const exitCode = await childProcess.exited;
 if (exitCode !== 0) {
-  throw new Error("Docker Compose did not report a healthy Postgres service.");
+  throw new Error(
+    "Docker Compose did not report a healthy Postgres service. " +
+    "If reusing a PostgreSQL volume, verify that its stored password matches docker-compose.yml and .env.",
+  );
 }

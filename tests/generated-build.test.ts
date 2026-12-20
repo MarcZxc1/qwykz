@@ -70,9 +70,16 @@ for (const framework of frameworks) {
             import { Hono } from "hono";
             mock.module("@clerk/backend", () => ({ verifyToken: async (token) => {
               if (token === "invalid") throw new Error("Invalid token");
-              return { sub: "test-user", role: token };
+              return { sub: token };
             } }));
-            mock.module("./src/lib/prisma.ts", () => ({ prisma: { user: { findMany: async () => [] } } }));
+            mock.module("./src/lib/prisma.ts", () => ({
+              prisma: {
+                user: {
+                  findUnique: async ({ where }) => ({ role: where.id }),
+                  findMany: async () => [],
+                },
+              },
+            }));
             const { userRouter } = await import("./src/routes/user.routes.ts");
             const { errorHandler } = await import("./src/middlewares/error.middleware.ts");
             const app = new Hono().onError(errorHandler).route("/api/users", userRouter);
@@ -86,7 +93,14 @@ for (const framework of frameworks) {
           await run(["bun", "-e", `
             import { mock, expect } from "bun:test";
             import { Elysia } from "elysia";
-            mock.module("./src/lib/prisma.ts", () => ({ prisma: { user: { findMany: async () => [] } } }));
+            mock.module("./src/lib/prisma.ts", () => ({
+              prisma: {
+                user: {
+                  findUnique: async ({ where }) => ({ role: where.id }),
+                  findMany: async () => [],
+                },
+              },
+            }));
             const { userRouter } = await import("./src/routes/user.routes.ts");
             const { errorHandler } = await import("./src/middlewares/error.middleware.ts");
             const app = new Elysia().onError(errorHandler).get("/api/health", () => "ok").use(userRouter);
@@ -94,26 +108,72 @@ for (const framework of frameworks) {
             expect((await app.handle(new Request("http://localhost/api/users/"))).status).toBe(401);
             ${authTarget === "local" ? `const { sign } = await import("jsonwebtoken");
             for (const [role, status] of [["USER", 403], ["ADMIN", 200]]) {
-              const token = sign({ sub: "test-user", role }, process.env.JWT_SECRET);
+              const token = sign({ sub: role, role }, process.env.JWT_SECRET);
               const response = await app.handle(new Request("http://localhost/api/users/", { headers: { authorization: "Bearer " + token } }));
               expect(response.status).toBe(status);
             }` : ""}
           `], project);
         }
+        if (framework === "nextjs" && authTarget !== "local") {
+          await run(["bun", "-e", `
+            import { mock, expect } from "bun:test";
+            mock.module("@clerk/backend", () => ({ verifyToken: async (token) => {
+              if (token === "invalid") throw new Error("Invalid token");
+              return { sub: token };
+            } }));
+            mock.module("@supabase/supabase-js", () => ({ createClient: () => ({ auth: { getUser: async (token) => ({
+              data: { user: token === "invalid" ? null : { id: token } }, error: token === "invalid" ? new Error("Invalid token") : null,
+            }) } }) }));
+            let role = "USER";
+            mock.module("./lib/prisma.ts", () => ({ prisma: { user: { findUnique: async ({ where }) =>
+              where.id === "account" ? { id: where.id, role } : null,
+            } } }));
+            const { GET } = await import("./app/api/me/route.ts");
+            const request = token => new Request("http://localhost/api/me", { headers: token ? { authorization: "Bearer " + token } : {} });
+            for (const [token, status] of [[null, 401], ["invalid", 401], ["account", 200]]) {
+              expect((await GET(request(token))).status).toBe(status);
+            }
+            ${buildAdmin ? `
+              const { requireAdmin } = await import("./lib/admin.ts");
+              expect((await requireAdmin(request(null))).status).toBe(401);
+              expect((await requireAdmin(request("missing"))).status).toBe(403);
+              expect((await requireAdmin(request("account"))).status).toBe(403);
+              role = "ADMIN";
+              expect((await requireAdmin(request("account"))).id).toBe("account");
+              role = "USER";
+              expect((await requireAdmin(request("account"))).status).toBe(403);
+            ` : ""}
+          `], project);
+        }
         if (buildAdmin && authTarget === "local" && ["express", "hono", "elysia"].includes(framework)) {
           await run(["bun", "-e", `
             import { mock, expect } from "bun:test";
+            const users = new Map([
+              ["admin", { id: "admin", email: "admin@example.com", name: "Admin", role: "ADMIN", createdAt: new Date() }],
+              ["regular", { id: "regular", email: "regular@example.com", name: "Regular", role: "USER", createdAt: new Date() }],
+            ]);
             mock.module("./src/lib/prisma.ts", () => ({
               prisma: { user: {
-                findUnique: async ({ where }) => ({ role: where.id === "admin" ? "ADMIN" : "USER" }),
-                count: async () => 1,
-                findMany: async () => [],
+                findUnique: async ({ where }) => {
+                  if (where.id) return users.get(where.id) ?? null;
+                  if (where.email) return [...users.values()].find((u) => u.email === where.email) ?? null;
+                  return null;
+                },
+                count: async () => users.size,
+                findMany: async () => [...users.values()],
+                create: async ({ data }) => {
+                  const created = { id: "new-user-1", email: data.email, name: data.name ?? null, role: data.role, createdAt: new Date() };
+                  users.set(created.id, created);
+                  return created;
+                },
               } }
             }));
             const { sign } = await import("jsonwebtoken");
             const secret = process.env.JWT_SECRET;
             const regularToken = sign({ sub: "regular", role: "USER" }, secret);
             const adminToken = sign({ sub: "admin", role: "ADMIN" }, secret);
+            const createPayload = JSON.stringify({ name: "New Member", email: "NewMember@Example.com", password: "NewPassword123!", role: "USER" });
+            const badPayload = JSON.stringify({ name: "A", email: "bad", password: "short", role: "SUPERADMIN" });
             ${framework === "express" ? `
               const express = (await import("express")).default;
               const { adminRouter } = await import("./src/routes/admin.routes.ts");
@@ -124,36 +184,94 @@ for (const framework of frameworks) {
               app.use(errorHandler);
               const server = app.listen(0);
               const { port } = server.address();
-              const request = (token) => fetch("http://127.0.0.1:" + port + "/api/admin/stats", {
-                headers: token ? { authorization: "Bearer " + token } : {}
+              const request = (token, path = "/stats", init = {}) => fetch("http://127.0.0.1:" + port + "/api/admin" + path, {
+                ...init,
+                headers: { ...(init.headers || {}), ...(token ? { authorization: "Bearer " + token } : {}) }
               });
               expect((await request(null)).status).toBe(401);
               expect((await request("invalid")).status).toBe(401);
               expect((await request(regularToken)).status).toBe(403);
               expect((await request(adminToken)).status).toBe(200);
+              const created = await request(adminToken, "/users", { method: "POST", headers: { "content-type": "application/json" }, body: createPayload });
+              expect(created.status).toBe(201);
+              const createdBody = await created.json();
+              expect(createdBody.user.email).toBe("newmember@example.com");
+              expect(createdBody.user.password).toBeUndefined();
+              const dup = await request(adminToken, "/users", { method: "POST", headers: { "content-type": "application/json" }, body: createPayload });
+              expect(dup.status).toBe(409);
+              const invalid = await request(adminToken, "/users", { method: "POST", headers: { "content-type": "application/json" }, body: badPayload });
+              expect(invalid.status).toBe(400);
               server.close();
             ` : framework === "hono" ? `
               const { Hono } = await import("hono");
               const { adminRouter } = await import("./src/routes/admin.routes.ts");
               const { errorHandler } = await import("./src/middlewares/error.middleware.ts");
               const app = new Hono().onError(errorHandler).route("/api/admin", adminRouter);
-              const request = (token) => app.request("/api/admin/stats", { headers: token ? { authorization: "Bearer " + token } : {} });
+              const request = (token, path = "/stats", init = {}) => app.request("/api/admin" + path, {
+                ...init,
+                headers: { ...(init.headers || {}), ...(token ? { authorization: "Bearer " + token } : {}) }
+              });
               expect((await request(null)).status).toBe(401);
               expect((await request("invalid")).status).toBe(401);
               expect((await request(regularToken)).status).toBe(403);
               expect((await request(adminToken)).status).toBe(200);
+              const created = await request(adminToken, "/users", { method: "POST", headers: { "content-type": "application/json" }, body: createPayload });
+              expect(created.status).toBe(201);
+              const createdBody = await created.json();
+              expect(createdBody.user.email).toBe("newmember@example.com");
+              expect(createdBody.user.password).toBeUndefined();
+              const dup = await request(adminToken, "/users", { method: "POST", headers: { "content-type": "application/json" }, body: createPayload });
+              expect(dup.status).toBe(409);
+              const invalid = await request(adminToken, "/users", { method: "POST", headers: { "content-type": "application/json" }, body: badPayload });
+              expect(invalid.status).toBe(400);
             ` : `
               const { Elysia } = await import("elysia");
               const { adminRouter } = await import("./src/routes/admin.routes.ts");
               const { errorHandler } = await import("./src/middlewares/error.middleware.ts");
               const app = new Elysia().onError(errorHandler).use(adminRouter);
-              const request = (token) => app.handle(new Request("http://localhost/api/admin/stats", { headers: token ? { authorization: "Bearer " + token } : {} }));
+              const request = (token, path = "/stats", init = {}) => app.handle(new Request("http://localhost/api/admin" + path, {
+                ...init,
+                headers: { ...(init.headers || {}), ...(token ? { authorization: "Bearer " + token } : {}) }
+              }));
               expect((await request(null)).status).toBe(401);
               expect((await request("invalid")).status).toBe(401);
               expect((await request(regularToken)).status).toBe(403);
               expect((await request(adminToken)).status).toBe(200);
+              const created = await request(adminToken, "/users", { method: "POST", headers: { "content-type": "application/json" }, body: createPayload });
+              expect(created.status).toBe(201);
+              const createdBody = await created.json();
+              expect(createdBody.user.email).toBe("newmember@example.com");
+              expect(createdBody.user.password).toBeUndefined();
+              const dup = await request(adminToken, "/users", { method: "POST", headers: { "content-type": "application/json" }, body: createPayload });
+              expect(dup.status).toBe(409);
+              const invalid = await request(adminToken, "/users", { method: "POST", headers: { "content-type": "application/json" }, body: badPayload });
+              expect(invalid.status).toBe(400);
             `}
           `], project);
+        }
+        if (buildAdmin && authTarget === "local" && ["express", "hono", "elysia", "nextjs", "monorepo"].includes(framework)) {
+          const provisionCwd = framework === "monorepo" ? join(project, "backend") : project;
+          const prismaModule = framework === "nextjs" ? "./lib/prisma.ts" : "./src/lib/prisma.ts";
+          await run(["bun", "-e", `
+            import { mock, expect } from "bun:test";
+            let upserted = null;
+            let disconnected = false;
+            process.env.QWYKZ_ADMIN_EMAIL = "BuildAdmin@Example.com";
+            process.env.QWYKZ_ADMIN_PASSWORD = "BuildAdminPass!123";
+            mock.module(${JSON.stringify(prismaModule)}, () => ({
+              prisma: {
+                user: { upsert: async (args) => { upserted = args; return args.create; } },
+                $disconnect: async () => { disconnected = true; },
+              },
+            }));
+            await import("./scripts/provision-admin.ts");
+            expect(disconnected).toBe(true);
+            expect(upserted?.where?.email).toBe("buildadmin@example.com");
+            expect(upserted?.create?.role).toBe("ADMIN");
+            expect(upserted?.update?.role).toBe("ADMIN");
+            expect(upserted?.create?.password).toBeString();
+            expect(upserted?.create?.password).not.toBe("BuildAdminPass!123");
+          `], provisionCwd);
         }
         if (["express", "hono", "elysia", "nextjs"].includes(framework) && authTarget === "local") {
           // A profile created without local credentials must never reach the

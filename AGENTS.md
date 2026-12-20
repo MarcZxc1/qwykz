@@ -34,24 +34,32 @@ Core principles:
 | `templates/` | Embedded templates for every supported stack |
 | `scripts/` | Validation scripts (`validate-templates.ts`, `generate-capability-matrix.ts`) |
 | `tests/` | Unit, CLI, E2E, matrix, and validation tests |
+| `verification/` | Evidence-based verification ledger (`README.md`, `STATUS.md`, `runs/`) |
 
 ---
 
-## 3. Outer-Loop Engineering Protocol
+## 3. GitHub Development Framework (SDD + TDD)
 
-When executing tasks on `qwykz`, follow this explicit verification loop:
+All feature work and non-trivial bug fixes on `qwykz` follow **Spec-Driven Development (SDD)** paired with **Test-Driven Development (TDD)** on GitHub feature branches and Pull Requests:
 
 ### Step 1: Locate Truth
 - Read `src/types.ts` for option and plan shapes.
 - Check `capability-matrix.json` before altering framework/database/auth combinations.
-- Inspect relevant existing tests in `tests/` to see expected behavior.
+- Inspect relevant existing tests in `tests/` and specs in `docs/` to see expected contracts.
 
-### Step 2: Test-Driven Changes (TDD)
-- When adding features or fixing bugs, write or update test cases in `tests/` first.
-- Keep tests focused: unit tests for logic, CLI tests for flag parsing, E2E tests for scaffold output.
+### Step 2: Spec-Driven Development (SDD)
+Before writing implementation code for any new feature or contract change:
+1. Define or update a concise specification in `docs/specs/<feature>.md` (or update the relevant contract doc in `docs/`).
+2. State the **Goal**, **User/CLI/API Contract** (inputs, outputs, status codes, error cases), **Security & Invariants**, **Supported Stacks / Matrix Scope**, and **Acceptance Criteria**.
+3. Keep the spec factual and synchronized with the code—never ship undocumented behavior or diverge from the spec without updating it first.
 
-### Step 3: Fast Feedback & Verification Gates
-Always run this triad before declaring a task complete or staging commits:
+### Step 3: Test-Driven Development (TDD — Red → Green → Refactor)
+1. **Red**: Translate the spec's acceptance criteria into failing tests in `tests/` (`unit`, `cli`, `admin`/`ci`, `full-matrix`, and `generated-build` where applicable) and verify they fail for the expected reason before implementing.
+2. **Green**: Write the minimal, clean implementation across `src/` and `templates/` required to make all tests pass.
+3. **Refactor**: Simplify duplication while keeping all tests green.
+
+### Step 4: Fast Feedback & Verification Gates
+Always run this triad before declaring a task complete or committing:
 
 ```bash
 # 1. Type check
@@ -64,10 +72,18 @@ bun run validate:templates
 bun run test
 ```
 
-### Step 4: Git Hygiene
-- Commit with conventional commit messages (`feat:`, `fix:`, `docs:`, `chore:`).
-- Keep diffs minimal and clean.
-- Never commit secret keys, credentials, or untracked cache artifacts.
+When touching templates or CLI flags, also run `bun run build:bin` to refresh `~/.local/bin/qwykz` and verify generated build/audit checks when applicable.
+
+### Step 4.5: Verification Ledger (`verification/`)
+Never claim a framework, stack combination, or feature is working unless verified at the stated level (`L0`–`L4` defined in `verification/README.md`):
+1. Update `verification/STATUS.md` when verification status or known gaps change, stating the exact verification level (`L0`–`L4`), commit SHA, and any unverified/partial boundaries honestly.
+2. Record L2–L4 verification runs (real builds, local runtime/Docker smoke, live provider tests) in `verification/runs/YYYY-MM-DD-<topic>.md` with exact commands, pass/skip/fail counts, and zero credentials.
+
+### Step 5: GitHub PR Hygiene
+- Work on focused branches off `origin/main` (`feat/...`, `fix/...`, `docs/...`, `test/...`).
+- Commit with conventional commit messages (`feat:`, `fix:`, `docs:`, `test:`, `chore:`).
+- Keep diffs minimal and clean; never commit secret keys, credentials, or untracked cache artifacts.
+- Open a PR targeting `main` linking the spec/behavior summary and verification evidence, and confirm all required GitHub Actions checks pass before merging.
 
 ---
 

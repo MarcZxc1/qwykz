@@ -1,0 +1,23 @@
+package handlers
+
+import (
+	"context"
+	"time"
+
+	"github.com/gofiber/fiber/v2"
+	"github.com/google/uuid"
+	"qwykz-app/internal/cache"
+)
+
+func CacheProbe(c *fiber.Ctx) error {
+	ctx, cancel := context.WithTimeout(c.UserContext(), 2*time.Second)
+	defer cancel()
+	key := "qwykz:cache-probe:" + uuid.NewString()
+	if err := cache.Client.Set(ctx, key, "ok", 30*time.Second).Err(); err == nil {
+		if value, err := cache.Client.Get(ctx, key).Result(); err == nil && value == "ok" {
+			_ = cache.Client.Del(ctx, key).Err()
+			return c.JSON(fiber.Map{"status": "ok"})
+		}
+	}
+	return c.Status(503).JSON(fiber.Map{"status": "unavailable"})
+}

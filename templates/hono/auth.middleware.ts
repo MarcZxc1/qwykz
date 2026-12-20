@@ -1,6 +1,7 @@
 import type { MiddlewareHandler } from "hono";
 import { verify } from "jsonwebtoken";
 import { HttpError } from "./error.middleware";
+import { prisma } from "../lib/prisma";
 
 const JWT_SECRET = process.env.JWT_SECRET;
 if (!JWT_SECRET) {
@@ -30,8 +31,13 @@ export const requireRole = (roles: string[]): MiddlewareHandler => async (c, nex
   if (!user) {
     throw new HttpError(401, "Authentication required");
   }
-  if (!roles.includes(user.role)) {
+  const account = await prisma.user.findUnique({
+    where: { id: user.id },
+    select: { role: true },
+  });
+  if (!account || !roles.includes(account.role)) {
     throw new HttpError(403, "Forbidden: Insufficient role permissions");
   }
+  c.set("user", { ...user, role: account.role });
   await next();
 };
